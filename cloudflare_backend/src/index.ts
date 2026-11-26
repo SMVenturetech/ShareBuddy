@@ -279,6 +279,11 @@ export default {
               createdAt: g.created_at,
               memberCount: details?.members.length ?? 1,
               myNetCents: myBalance,
+              members: (details?.members ?? []).slice(0, 5).map((m) => ({
+                id: m.id,
+                name: m.name,
+                email: m.email,
+              })),
             };
           })
         );
@@ -299,15 +304,22 @@ export default {
         let totalOwedToYouCents = 0;
         let totalYouOweCents = 0;
         const perCurrency = new Map<string, number>();
+        const friendNetMap = new Map<
+          string,
+          { userId: string; name: string; email: string; netCents: number; currency: string; defaultGroupId: string }
+        >();
         const recentActivity: Array<{
           id: string;
           type: 'expense' | 'settlement';
           groupId: string;
           groupName: string;
           currency: string;
+          category: string;
           title: string;
           subtitle: string;
           amountCents: number;
+          impactType: 'lent' | 'borrowed' | 'settled_paid' | 'settled_received' | 'not_involved';
+          impactCents: number;
           createdAt: string;
         }> = [];
 
@@ -319,30 +331,86 @@ export default {
           if (myNet < 0) totalYouOweCents += -myNet;
           perCurrency.set(g.currency, (perCurrency.get(g.currency) ?? 0) + myNet);
 
-          for (const e of details.expenses.slice(0, 5)) {
+          for (const m of details.members) {
+            if (m.id === currentUser.id) continue;
+            if (!friendNetMap.has(m.id)) {
+              friendNetMap.set(m.id, {
+                userId: m.id,
+                name: m.name,
+                email: m.email,
+                netCents: 0,
+                currency: g.currency,
+                defaultGroupId: g.id,
+              });
+            }
+          }
+
+          // Accumulate pairwise balances from simplified debts or direct expense/settlement math
+          for (const d of details.simplifiedDebts) {
+            if (d.toUserId === currentUser.id) {
+              const entry = friendNetMap.get(d.fromUserId);
+              if (entry) entry.netCents += d.amountCents;
+            } else if (d.fromUserId === currentUser.id) {
+              const entry = friendNetMap.get(d.toUserId);
+              if (entry) entry.netCents -= d.amountCents;
+            }
+          }
+
+          for (const e of details.expenses.slice(0, 10)) {
+            const myShare = e.splits
+              .filter((s) => s.userId === currentUser.id)
+              .reduce((acc, s) => acc + s.shareCents, 0);
+            let impactType: 'lent' | 'borrowed' | 'not_involved' = 'not_involved';
+            let impactCents = 0;
+            if (e.paidBy === currentUser.id) {
+              const lent = e.splits
+                .filter((s) => s.userId !== currentUser.id)
+                .reduce((acc, s) => acc + s.shareCents, 0);
+              if (lent > 0) {
+                impactType = 'lent';
+                impactCents = lent;
+              }
+            } else if (myShare > 0) {
+              impactType = 'borrowed';
+              impactCents = myShare;
+            }
+
             recentActivity.push({
               id: e.id,
               type: 'expense',
               groupId: g.id,
               groupName: g.name,
               currency: g.currency,
+              category: e.category,
               title: e.description,
               subtitle: `${e.paidByName} paid`,
               amountCents: e.amountCents,
+              impactType,
+              impactCents,
               createdAt: e.createdAt,
             });
           }
 
-          for (const s of details.settlements.slice(0, 5)) {
+          for (const s of details.settlements.slice(0, 10)) {
+            const impactType: 'settled_paid' | 'settled_received' | 'not_involved' =
+              s.fromUserId === currentUser.id
+                ? 'settled_paid'
+                : s.toUserId === currentUser.id
+                ? 'settled_received'
+                : 'not_involved';
+
             recentActivity.push({
               id: s.id,
               type: 'settlement',
               groupId: g.id,
               groupName: g.name,
               currency: g.currency,
-              title: 'Settlement',
-              subtitle: `${s.fromUserName} paid ${s.toUserName}`,
+              category: 'settlement',
+              title: `${s.fromUserName} paid ${s.toUserName}`,
+              subtitle: s.note || 'Settlement',
               amountCents: s.amountCents,
+              impactType,
+              impactCents: s.amountCents,
               createdAt: s.createdAt,
             });
           }
@@ -355,7 +423,8 @@ export default {
           totalYouOweCents,
           netCents: totalOwedToYouCents - totalYouOweCents,
           currencyTotals: Object.fromEntries(perCurrency.entries()),
-          recentActivity: recentActivity.slice(0, 20),
+          friendBalances: Array.from(friendNetMap.values()),
+          recentActivity: recentActivity.slice(0, 30),
         });
       }
 

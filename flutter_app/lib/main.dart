@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'state/app_providers.dart';
+import 'utils/ui_helpers.dart';
 
 void main() {
   runApp(const ProviderScope(child: ShareBuddyApp()));
@@ -21,10 +22,10 @@ class ShareBuddyApp extends ConsumerWidget {
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF1CC29F),
+          seedColor: AppPalette.emerald600,
           brightness: Brightness.light,
         ),
-        scaffoldBackgroundColor: const Color(0xFFF6F8FA),
+        scaffoldBackgroundColor: AppPalette.slate50,
       ),
       home: auth.initializing
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))

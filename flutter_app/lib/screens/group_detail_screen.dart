@@ -4,7 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/models.dart';
 import '../state/app_providers.dart';
 import '../utils/split_utils.dart';
+import '../utils/ui_helpers.dart';
 import 'add_expense_screen.dart';
+import 'settle_up_modal.dart';
 
 class GroupDetailScreen extends ConsumerStatefulWidget {
   final String groupId;
@@ -15,21 +17,8 @@ class GroupDetailScreen extends ConsumerStatefulWidget {
   ConsumerState<GroupDetailScreen> createState() => _GroupDetailScreenState();
 }
 
-class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
-
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 3, vsync: this);
-  }
-
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
-  }
+class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
+  int _subTab = 0; // 0 = Expenses, 1 = Balances, 2 = Members
 
   Future<void> _addMemberDialog(GroupDetail detail) async {
     final emailCtrl = TextEditingController();
@@ -97,92 +86,50 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
     );
   }
 
-  Future<void> _settleDebtDialog(GroupDetail detail, SimplifiedDebt debt) async {
-    final amountCtrl = TextEditingController(
-      text: (debt.amountCents / 100.0).toStringAsFixed(2),
-    );
-    final noteCtrl = TextEditingController();
-    bool busy = false;
-    String? err;
+  Future<void> _openSettleSheet(
+    GroupDetail detail,
+    String currentUserId, {
+    String? targetUserId,
+    int? suggestedCents,
+  }) async {
+    final otherMembers = detail.members.where((m) => m.id != currentUserId).toList();
+    if (otherMembers.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Invite at least one friend to settle balances.')),
+        );
+      }
+      return;
+    }
 
-    await showDialog<void>(
+    final targets = otherMembers.map((m) {
+      final match = detail.simplifiedDebts.where(
+        (d) =>
+            (d.fromUserId == m.id && d.toUserId == currentUserId) ||
+            (d.toUserId == m.id && d.fromUserId == currentUserId),
+      );
+      var net = 0;
+      for (final d in match) {
+        net += d.toUserId == currentUserId ? d.amountCents : -d.amountCents;
+      }
+      return SettleUpTarget(userId: m.id, name: m.name, netCents: net);
+    }).toList();
+
+    final settled = await showSettleUpSheet(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Record Settlement'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '${debt.fromUserName} pays ${debt.toUserName}',
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: amountCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  labelText: 'Amount (${detail.group.currency})',
-                  prefixText: currencySymbol(detail.group.currency),
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: noteCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Note (optional, e.g. UPI / Cash)',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              if (err != null) ...[
-                const SizedBox(height: 8),
-                Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12)),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      final val = double.tryParse(amountCtrl.text.trim()) ?? 0;
-                      final cents = (val * 100).round();
-                      if (cents <= 0) {
-                        setDialogState(() => err = 'Enter a valid amount');
-                        return;
-                      }
-                      setDialogState(() {
-                        busy = true;
-                        err = null;
-                      });
-                      try {
-                        await ref.read(apiClientProvider).createSettlement(
-                              groupId: detail.group.id,
-                              fromUserId: debt.fromUserId,
-                              toUserId: debt.toUserId,
-                              amountCents: cents,
-                              note: noteCtrl.text.trim(),
-                            );
-                        ref.invalidate(groupDetailProvider(widget.groupId));
-                        ref.invalidate(groupsProvider);
-                        ref.invalidate(summaryProvider);
-                        if (ctx.mounted) Navigator.pop(ctx);
-                      } catch (e) {
-                        setDialogState(() {
-                          busy = false;
-                          err = e.toString();
-                        });
-                      }
-                    },
-              child: Text(busy ? 'Saving...' : 'Confirm'),
-            ),
-          ],
-        ),
-      ),
+      currentUserId: currentUserId,
+      groups: [detail.group],
+      targets: targets,
+      initialGroupId: detail.group.id,
+      initialTargetUserId: targetUserId,
+      suggestedCents: suggestedCents,
     );
+
+    if (settled == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Settlement recorded!')),
+      );
+    }
   }
 
   Future<void> _deleteExpense(GroupDetail detail, ExpenseItem expense) async {
@@ -217,11 +164,12 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
     final currentUser = ref.watch(authProvider).user;
 
     return detailAsync.when(
-      loading: () => Scaffold(
-        appBar: AppBar(title: const Text('Group')),
-        body: const Center(child: CircularProgressIndicator()),
+      loading: () => const Scaffold(
+        backgroundColor: AppPalette.slate50,
+        body: Center(child: CircularProgressIndicator()),
       ),
       error: (err, _) => Scaffold(
+        backgroundColor: AppPalette.slate50,
         appBar: AppBar(title: const Text('Group')),
         body: Center(
           child: Padding(
@@ -242,279 +190,919 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
       ),
       data: (detail) {
         final currency = detail.group.currency;
+        final gradient = groupGradientFor(detail.group.id);
+        final emoji = groupEmojiFor(detail.group.name, detail.group.id);
+        final myNet = detail.balances
+            .firstWhere(
+              (b) => b.userId == currentUser?.id,
+              orElse: () => const MemberBalance(userId: '', name: '', email: '', netCents: 0),
+            )
+            .netCents;
+
         return Scaffold(
-          appBar: AppBar(
-            title: Text(detail.group.name),
-            actions: [
-              IconButton(
-                tooltip: 'Copy Invite Code',
-                icon: const Icon(Icons.share_outlined),
-                onPressed: () async {
-                  await Clipboard.setData(ClipboardData(text: detail.group.inviteCode));
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('Invite code ${detail.group.inviteCode} copied!'),
-                      ),
-                    );
-                  }
-                },
-              ),
-              IconButton(
-                tooltip: 'Add Member',
-                icon: const Icon(Icons.person_add_outlined),
-                onPressed: () => _addMemberDialog(detail),
-              ),
-            ],
-            bottom: TabBar(
-              controller: _tabController,
-              tabs: const [
-                Tab(text: 'Expenses'),
-                Tab(text: 'Balances'),
-                Tab(text: 'Members'),
-              ],
-            ),
-          ),
-          floatingActionButton: FloatingActionButton.extended(
+          backgroundColor: AppPalette.slate50,
+          floatingActionButton: FloatingActionButton(
             onPressed: currentUser == null
                 ? null
                 : () {
                     Navigator.of(context).push(
                       MaterialPageRoute(
                         builder: (_) => AddExpenseScreen(
-                          detail: detail,
+                          groups: [detail.group],
+                          initialGroupId: detail.group.id,
                           currentUserId: currentUser.id,
+                          preloadedDetail: detail,
                         ),
                       ),
                     );
                   },
-            icon: const Icon(Icons.add),
-            label: const Text('Add Expense'),
+            backgroundColor: AppPalette.emerald600,
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+            child: const Icon(Icons.add_rounded, size: 28),
           ),
-          body: TabBarView(
-            controller: _tabController,
-            children: [
-              // TAB 1: EXPENSES & SETTLEMENTS
-              RefreshIndicator(
-                onRefresh: () async => ref.invalidate(groupDetailProvider(widget.groupId)),
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
-                  children: [
-                    if (detail.expenses.isEmpty && detail.settlements.isEmpty)
-                      const Card(
-                        child: Padding(
-                          padding: EdgeInsets.all(24),
-                          child: Column(
-                            children: [
-                              Icon(Icons.receipt_long_outlined, size: 42, color: Colors.grey),
-                              SizedBox(height: 8),
-                              Text('No expenses yet', style: TextStyle(fontWeight: FontWeight.w600)),
-                              SizedBox(height: 4),
-                              Text('Tap "Add Expense" below to split a bill.'),
-                            ],
-                          ),
-                        ),
+          body: RefreshIndicator(
+            onRefresh: () async => ref.invalidate(groupDetailProvider(widget.groupId)),
+            child: ListView(
+              padding: const EdgeInsets.only(bottom: 100),
+              children: [
+                // Colored Group Banner Header
+                Container(
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    MediaQuery.of(context).padding.top + 14,
+                    20,
+                    24,
+                  ),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: gradient,
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: const BorderRadius.vertical(bottom: Radius.circular(32)),
+                    boxShadow: [
+                      BoxShadow(
+                        color: gradient.last.withOpacity(0.28),
+                        blurRadius: 18,
+                        offset: const Offset(0, 8),
                       ),
-                    ...detail.expenses.map((exp) {
-                      final myShare = exp.splits
-                          .where((s) => s.userId == currentUser?.id)
-                          .fold<int>(0, (a, b) => a + b.shareCents);
-                      final iPaid = exp.paidBy == currentUser?.id;
-                      final netForExpense = (iPaid ? exp.amountCents : 0) - myShare;
-
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        child: ListTile(
-                          leading: CircleAvatar(
-                            backgroundColor: const Color(0xFF1CC29F).withOpacity(0.15),
-                            child: const Icon(Icons.receipt_outlined, color: Color(0xFF0E8F74)),
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          InkWell(
+                            onTap: () => Navigator.of(context).pop(),
+                            borderRadius: BorderRadius.circular(14),
+                            child: Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withOpacity(0.16),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                            ),
                           ),
-                          title: Text(exp.description, style: const TextStyle(fontWeight: FontWeight.w600)),
-                          subtitle: Text(
-                            '${exp.paidByName} paid ${formatCents(exp.amountCents, currency: currency)} • ${exp.expenseDate}',
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
+                          Row(
                             children: [
-                              Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Text(
-                                    netForExpense == 0
-                                        ? 'settled'
-                                        : (netForExpense > 0 ? 'you lent' : 'you owe'),
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: netForExpense > 0
-                                          ? Colors.green.shade700
-                                          : (netForExpense < 0 ? Colors.orange.shade800 : Colors.grey),
-                                    ),
-                                  ),
-                                  if (netForExpense != 0)
-                                    Text(
-                                      formatCents(netForExpense.abs(), currency: currency),
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        color: netForExpense > 0
-                                            ? Colors.green.shade700
-                                            : Colors.orange.shade800,
+                              InkWell(
+                                onTap: () async {
+                                  await Clipboard.setData(
+                                      ClipboardData(text: detail.group.inviteCode));
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                            'Invite code ${detail.group.inviteCode} copied!'),
                                       ),
-                                    ),
-                                ],
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.delete_outline, size: 20),
-                                onPressed: () => _deleteExpense(detail, exp),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    }),
-                    if (detail.settlements.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Settlement History',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                      ),
-                      const SizedBox(height: 8),
-                      ...detail.settlements.map((s) => Card(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            child: ListTile(
-                              leading: const CircleAvatar(
-                                backgroundColor: Color(0xFFE8F5E9),
-                                child: Icon(Icons.handshake_outlined, color: Colors.green),
-                              ),
-                              title: Text('${s.fromUserName} paid ${s.toUserName}'),
-                              subtitle: s.note.isNotEmpty ? Text(s.note) : null,
-                              trailing: Text(
-                                formatCents(s.amountCents, currency: currency),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.green,
+                                    );
+                                  }
+                                },
+                                borderRadius: BorderRadius.circular(20),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withOpacity(0.16),
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.vpn_key_rounded,
+                                          size: 13, color: Colors.white),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        detail.group.inviteCode,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: 0.6,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
-                          )),
-                    ],
-                  ],
-                ),
-              ),
-
-              // TAB 2: SIMPLIFIED DEBTS & MEMBER BALANCES
-              RefreshIndicator(
-                onRefresh: () async => ref.invalidate(groupDetailProvider(widget.groupId)),
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
-                  children: [
-                    const Text(
-                      'Suggested Settlements (Simplified)',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                    ),
-                    const SizedBox(height: 8),
-                    if (detail.simplifiedDebts.isEmpty)
-                      const Card(
-                        child: Padding(
-                          padding: EdgeInsets.all(20),
-                          child: Row(
-                            children: [
-                              Icon(Icons.check_circle, color: Colors.green),
-                              SizedBox(width: 12),
-                              Text('Everyone in this group is all settled up!'),
+                              const SizedBox(width: 8),
+                              InkWell(
+                                onTap: () => _addMemberDialog(detail),
+                                borderRadius: BorderRadius.circular(14),
+                                child: Container(
+                                  width: 38,
+                                  height: 38,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withOpacity(0.16),
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: const Icon(Icons.person_add_alt_1_rounded,
+                                      size: 18, color: Colors.white),
+                                ),
+                              ),
                             ],
                           ),
-                        ),
-                      )
-                    else
-                      ...detail.simplifiedDebts.map(
-                        (debt) => Card(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          child: ListTile(
-                            leading: const CircleAvatar(child: Icon(Icons.swap_horiz)),
-                            title: Text('${debt.fromUserName} owes ${debt.toUserName}'),
-                            subtitle: Text(
-                              formatCents(debt.amountCents, currency: currency),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 15,
-                                color: Colors.deepOrange,
-                              ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      Row(
+                        children: [
+                          Container(
+                            width: 56,
+                            height: 56,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withOpacity(0.2),
+                              borderRadius: BorderRadius.circular(18),
                             ),
-                            trailing: FilledButton.tonal(
-                              onPressed: () => _settleDebtDialog(detail, debt),
-                              child: const Text('Settle Up'),
+                            alignment: Alignment.center,
+                            child: Text(emoji, style: const TextStyle(fontSize: 28)),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  detail.group.name,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    SizedBox(
+                                      width: (detail.members.take(4).length * 16.0) + 10,
+                                      height: 24,
+                                      child: Stack(
+                                        children: [
+                                          for (var i = 0;
+                                              i < detail.members.take(4).length;
+                                              i++)
+                                            Positioned(
+                                              left: i * 16.0,
+                                              child: Container(
+                                                width: 24,
+                                                height: 24,
+                                                decoration: BoxDecoration(
+                                                  color: AppPalette.slate900.withOpacity(0.85),
+                                                  shape: BoxShape.circle,
+                                                  border: Border.all(
+                                                    color: Colors.white.withOpacity(0.45),
+                                                    width: 1.5,
+                                                  ),
+                                                ),
+                                                alignment: Alignment.center,
+                                                child: Text(
+                                                  initialsOf(detail.members[i].name),
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 9,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '${detail.members.length} members',
+                                      style: TextStyle(
+                                        color: Colors.white.withOpacity(0.85),
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      // Frosted Group Status Pill
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.16),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: Colors.white.withOpacity(0.18)),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'YOUR GROUP STATUS',
+                                    style: TextStyle(
+                                      color: Colors.white.withOpacity(0.78),
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.7,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    myNet == 0
+                                        ? 'You are all settled up!'
+                                        : (myNet > 0
+                                            ? 'You are owed ${formatCents(myNet, currency: currency)}'
+                                            : 'You owe ${formatCents(myNet, currency: currency)}'),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            FilledButton(
+                              onPressed: currentUser == null
+                                  ? null
+                                  : () => _openSettleSheet(
+                                        detail,
+                                        currentUser.id,
+                                        suggestedCents: myNet.abs() > 0 ? myNet.abs() : null,
+                                      ),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: Colors.white,
+                                foregroundColor: AppPalette.slate900,
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12)),
+                              ),
+                              child: const Text(
+                                'Settle Up',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    const SizedBox(height: 18),
-                    const Text(
-                      'Member Net Balances',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                    ),
-                    const SizedBox(height: 8),
-                    ...detail.balances.map((b) => Card(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          child: ListTile(
-                            title: Text(b.name),
-                            trailing: Text(
-                              b.netCents == 0
-                                  ? 'Settled'
-                                  : formatCents(b.netCents, currency: currency, signed: true),
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: b.netCents > 0
-                                    ? Colors.green.shade700
-                                    : (b.netCents < 0 ? Colors.orange.shade800 : Colors.grey),
-                              ),
-                            ),
-                          ),
-                        )),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
 
-              // TAB 3: MEMBERS & INVITE CODE
-              ListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
-                children: [
-                  Card(
-                    color: const Color(0xFF1CC29F).withOpacity(0.1),
-                    child: ListTile(
-                      leading: const Icon(Icons.vpn_key_outlined, color: Color(0xFF0E8F74)),
-                      title: Text('Invite Code: ${detail.group.inviteCode}',
-                          style: const TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: const Text('Friends can join this group using this code.'),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.copy),
-                        onPressed: () async {
-                          await Clipboard.setData(ClipboardData(text: detail.group.inviteCode));
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Invite code copied!')),
-                            );
-                          }
-                        },
-                      ),
+                // Sub-navigation Pills
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: AppPalette.slate200.withOpacity(0.75),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Row(
+                      children: [
+                        _SubTabPill(
+                          label: 'Expenses (${detail.expenses.length})',
+                          active: _subTab == 0,
+                          onTap: () => setState(() => _subTab = 0),
+                        ),
+                        _SubTabPill(
+                          label: 'Balances',
+                          active: _subTab == 1,
+                          onTap: () => setState(() => _subTab = 1),
+                        ),
+                        _SubTabPill(
+                          label: 'Members (${detail.members.length})',
+                          active: _subTab == 2,
+                          onTap: () => setState(() => _subTab = 2),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  ...detail.members.map(
-                    (m) => ListTile(
-                      leading: CircleAvatar(
-                        child: Text(m.name.isNotEmpty ? m.name[0].toUpperCase() : '?'),
-                      ),
-                      title: Text(m.name),
-                      subtitle: Text(m.email),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+                ),
+
+                // Tab Body
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+                  child: _subTab == 0
+                      ? _buildExpensesTab(detail, currentUser?.id, currency)
+                      : (_subTab == 1
+                          ? _buildBalancesTab(detail, currentUser?.id, currency)
+                          : _buildMembersTab(detail)),
+                ),
+              ],
+            ),
           ),
         );
       },
+    );
+  }
+
+  Widget _buildExpensesTab(GroupDetail detail, String? currentUserId, String currency) {
+    final totalSpendCents = detail.expenses.fold<int>(0, (acc, e) => acc + e.amountCents);
+    final groupedByMonth = <String, List<ExpenseItem>>{};
+    for (final exp in detail.expenses) {
+      final month = formatMonthLabel(exp.expenseDate.isNotEmpty ? exp.expenseDate : exp.createdAt);
+      groupedByMonth.putIfAbsent(month, () => []).add(exp);
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: AppPalette.slate200),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Total group spending',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: AppPalette.slate500,
+                ),
+              ),
+              Text(
+                formatCents(totalSpendCents, currency: currency),
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: AppPalette.slate900,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        if (detail.expenses.isEmpty && detail.settlements.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(28),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: AppPalette.slate200),
+            ),
+            child: Column(
+              children: [
+                const Icon(Icons.receipt_long_rounded, size: 42, color: AppPalette.slate400),
+                const SizedBox(height: 10),
+                const Text(
+                  'No expenses yet',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Tap the + button below to add the first bill.',
+                  style: TextStyle(fontSize: 12, color: AppPalette.slate400),
+                ),
+              ],
+            ),
+          ),
+        for (final entry in groupedByMonth.entries) ...[
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 8),
+            child: Text(
+              entry.key.toUpperCase(),
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.7,
+                color: AppPalette.slate400,
+              ),
+            ),
+          ),
+          Container(
+            margin: const EdgeInsets.only(bottom: 18),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: AppPalette.slate200),
+            ),
+            child: Column(
+              children: [
+                for (var i = 0; i < entry.value.length; i++) ...[
+                  if (i > 0) const Divider(height: 1, color: AppPalette.slate100),
+                  _buildExpenseRow(detail, entry.value[i], currentUserId, currency),
+                ],
+              ],
+            ),
+          ),
+        ],
+        if (detail.settlements.isNotEmpty) ...[
+          const Padding(
+            padding: EdgeInsets.only(left: 4, bottom: 8),
+            child: Text(
+              'SETTLEMENT HISTORY',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.7,
+                color: AppPalette.slate400,
+              ),
+            ),
+          ),
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: AppPalette.slate200),
+            ),
+            child: Column(
+              children: [
+                for (var i = 0; i < detail.settlements.length; i++) ...[
+                  if (i > 0) const Divider(height: 1, color: AppPalette.slate100),
+                  _buildSettlementRow(detail.settlements[i], currency),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildExpenseRow(
+    GroupDetail detail,
+    ExpenseItem exp,
+    String? currentUserId,
+    String currency,
+  ) {
+    final cat = categoryVisualFor(exp.category);
+    final myShare = exp.splits
+        .where((s) => s.userId == currentUserId)
+        .fold<int>(0, (a, b) => a + b.shareCents);
+    final iPaid = exp.paidBy == currentUserId;
+    final netForExpense = (iPaid ? exp.amountCents : 0) - myShare;
+
+    return InkWell(
+      onLongPress: () => _deleteExpense(detail, exp),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: cat.bg,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: cat.border),
+              ),
+              child: Icon(cat.icon, size: 20, color: cat.fg),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    exp.description,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: AppPalette.slate900,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${exp.paidByName} paid ${formatCents(exp.amountCents, currency: currency)} • ${formatRelativeDate(exp.expenseDate)}',
+                    style: const TextStyle(fontSize: 12, color: AppPalette.slate500),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  netForExpense == 0
+                      ? 'settled'
+                      : (netForExpense > 0 ? 'you lent' : 'you borrowed'),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: netForExpense > 0
+                        ? AppPalette.emerald600
+                        : (netForExpense < 0 ? AppPalette.amber600 : AppPalette.slate400),
+                  ),
+                ),
+                if (netForExpense != 0)
+                  Text(
+                    formatCents(netForExpense.abs(), currency: currency),
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: netForExpense > 0 ? AppPalette.emerald600 : AppPalette.amber600,
+                    ),
+                  ),
+              ],
+            ),
+            IconButton(
+              icon: const Icon(Icons.delete_outline_rounded, size: 18, color: AppPalette.slate400),
+              onPressed: () => _deleteExpense(detail, exp),
+              visualDensity: VisualDensity.compact,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSettlementRow(SettlementItem s, String currency) {
+    return Padding(
+      padding: const EdgeInsets.all(14),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: AppPalette.emerald50,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppPalette.emerald200),
+            ),
+            child: const Icon(Icons.credit_card_rounded, size: 20, color: AppPalette.emerald600),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${s.fromUserName} paid ${s.toUserName}',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: AppPalette.slate900,
+                  ),
+                ),
+                Text(
+                  s.note.isNotEmpty ? s.note : formatRelativeDate(s.createdAt),
+                  style: const TextStyle(fontSize: 12, color: AppPalette.slate500),
+                ),
+              ],
+            ),
+          ),
+          Text(
+            formatCents(s.amountCents, currency: currency),
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: AppPalette.emerald600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBalancesTab(GroupDetail detail, String? currentUserId, String currency) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Padding(
+          padding: EdgeInsets.only(left: 4, bottom: 8),
+          child: Text(
+            'Suggested settlements (simplified)',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppPalette.slate500),
+          ),
+        ),
+        if (detail.simplifiedDebts.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: AppPalette.slate200),
+            ),
+            child: const Row(
+              children: [
+                Icon(Icons.check_circle_rounded, color: AppPalette.emerald600),
+                SizedBox(width: 10),
+                Text(
+                  'Everyone in this group is all settled up!',
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                ),
+              ],
+            ),
+          )
+        else
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: AppPalette.slate200),
+            ),
+            child: Column(
+              children: [
+                for (var i = 0; i < detail.simplifiedDebts.length; i++) ...[
+                  if (i > 0) const Divider(height: 1, color: AppPalette.slate100),
+                  Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: avatarColorFor(detail.simplifiedDebts[i].fromUserId),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            initialsOf(detail.simplifiedDebts[i].fromUserName),
+                            style: const TextStyle(
+                                color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${detail.simplifiedDebts[i].fromUserName} owes ${detail.simplifiedDebts[i].toUserName}',
+                                style: const TextStyle(
+                                    fontSize: 13, fontWeight: FontWeight.w700),
+                              ),
+                              Text(
+                                formatCents(detail.simplifiedDebts[i].amountCents,
+                                    currency: currency),
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppPalette.amber600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (currentUserId != null)
+                          TextButton(
+                            onPressed: () {
+                              final d = detail.simplifiedDebts[i];
+                              final targetId =
+                                  d.fromUserId == currentUserId ? d.toUserId : d.fromUserId;
+                              _openSettleSheet(
+                                detail,
+                                currentUserId,
+                                targetUserId: targetId,
+                                suggestedCents: d.amountCents,
+                              );
+                            },
+                            style: TextButton.styleFrom(
+                              backgroundColor: AppPalette.emerald50,
+                              foregroundColor: AppPalette.emerald700,
+                              shape:
+                                  RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            child: const Text(
+                              'Settle',
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        const SizedBox(height: 18),
+        const Padding(
+          padding: EdgeInsets.only(left: 4, bottom: 8),
+          child: Text(
+            'Member net balances',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppPalette.slate500),
+          ),
+        ),
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: AppPalette.slate200),
+          ),
+          child: Column(
+            children: [
+              for (var i = 0; i < detail.balances.length; i++) ...[
+                if (i > 0) const Divider(height: 1, color: AppPalette.slate100),
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: avatarColorFor(detail.balances[i].userId),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              initialsOf(detail.balances[i].name),
+                              style: const TextStyle(
+                                  color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            detail.balances[i].name,
+                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        detail.balances[i].netCents == 0
+                            ? 'Settled'
+                            : formatCents(detail.balances[i].netCents,
+                                currency: currency, signed: true),
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: detail.balances[i].netCents > 0
+                              ? AppPalette.emerald600
+                              : (detail.balances[i].netCents < 0
+                                  ? AppPalette.amber600
+                                  : AppPalette.slate400),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMembersTab(GroupDetail detail) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: AppPalette.emerald50,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: AppPalette.emerald200),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.vpn_key_rounded, color: AppPalette.emerald700),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Invite Code: ${detail.group.inviteCode}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: AppPalette.slate900,
+                      ),
+                    ),
+                    const Text(
+                      'Friends can join this group using this code.',
+                      style: TextStyle(fontSize: 12, color: AppPalette.slate600),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.copy_rounded, color: AppPalette.emerald700),
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: detail.group.inviteCode));
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Invite code copied!')),
+                    );
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: AppPalette.slate200),
+          ),
+          child: Column(
+            children: [
+              for (var i = 0; i < detail.members.length; i++) ...[
+                if (i > 0) const Divider(height: 1, color: AppPalette.slate100),
+                ListTile(
+                  leading: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: avatarColorFor(detail.members[i].id),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      initialsOf(detail.members[i].name),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  title: Text(
+                    detail.members[i].name,
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
+                  subtitle: Text(
+                    detail.members[i].email,
+                    style: const TextStyle(fontSize: 12, color: AppPalette.slate500),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SubTabPill extends StatelessWidget {
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _SubTabPill({
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          decoration: BoxDecoration(
+            color: active ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: active
+                ? [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 4, offset: const Offset(0, 1))]
+                : null,
+          ),
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: active ? AppPalette.slate900 : AppPalette.slate600,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

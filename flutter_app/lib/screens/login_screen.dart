@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../state/app_providers.dart';
+import '../utils/ui_helpers.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -80,7 +81,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   testStatus!,
                   style: TextStyle(
                     fontSize: 12,
-                    color: testStatus!.startsWith('Connected') ? Colors.green : Colors.red,
+                    color: testStatus!.startsWith('Connected')
+                        ? AppPalette.emerald600
+                        : Colors.red,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -123,6 +126,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ref.invalidate(workerUrlProvider);
                 if (ctx.mounted) Navigator.of(ctx).pop();
               },
+              style: FilledButton.styleFrom(backgroundColor: AppPalette.emerald600),
               child: const Text('Save'),
             ),
           ],
@@ -135,9 +139,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final auth = ref.watch(authProvider);
     final urlAsync = ref.watch(workerUrlProvider);
-    final theme = Theme.of(context);
 
     return Scaffold(
+      backgroundColor: AppPalette.slate50,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -148,142 +152,286 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Container(
-                    padding: const EdgeInsets.all(20),
+                    padding: const EdgeInsets.all(24),
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(
-                        colors: [Color(0xFF1CC29F), Color(0xFF0E8F74)],
+                        colors: [AppPalette.emerald600, AppPalette.teal700],
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       ),
-                      borderRadius: BorderRadius.circular(20),
+                      borderRadius: BorderRadius.circular(28),
+                      boxShadow: [
+                        BoxShadow(
+                          color: AppPalette.emerald600.withOpacity(0.25),
+                          blurRadius: 20,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
                     ),
-                    child: const Column(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(Icons.account_balance_wallet_rounded, color: Colors.white, size: 40),
-                        SizedBox(height: 12),
-                        Text(
+                        Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.2),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: const Icon(
+                            Icons.account_balance_wallet_rounded,
+                            color: Colors.white,
+                            size: 26,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        const Text(
                           'ShareBuddy',
                           style: TextStyle(
                             color: Colors.white,
                             fontSize: 26,
-                            fontWeight: FontWeight.bold,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.4,
                           ),
                         ),
-                        SizedBox(height: 4),
+                        const SizedBox(height: 4),
                         Text(
-                          'Multi-user expense splitting powered by Cloudflare Workers & D1',
-                          style: TextStyle(color: Colors.white70, fontSize: 13),
+                          'Split expenses effortlessly with Cloudflare sync',
+                          style: TextStyle(
+                            color: Colors.white.withOpacity(0.85),
+                            fontSize: 13,
+                          ),
                         ),
                       ],
                     ),
                   ),
                   const SizedBox(height: 20),
-                  SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment(value: false, label: Text('Log In'), icon: Icon(Icons.login)),
-                      ButtonSegment(
-                          value: true, label: Text('Sign Up'), icon: Icon(Icons.person_add)),
-                    ],
-                    selected: {_isRegister},
-                    onSelectionChanged: (s) {
-                      ref.read(authProvider.notifier).clearError();
-                      setState(() => _isRegister = s.first);
-                    },
-                  ),
-                  const SizedBox(height: 20),
-                  Form(
-                    key: _formKey,
+                  Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: AppPalette.slate200),
+                    ),
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (_isRegister) ...[
-                          TextFormField(
-                            controller: _nameCtrl,
-                            textCapitalization: TextCapitalization.words,
-                            decoration: const InputDecoration(
-                              labelText: 'Full Name',
-                              prefixIcon: Icon(Icons.person_outline),
-                              border: OutlineInputBorder(),
-                            ),
-                            validator: (v) {
-                              if (_isRegister && (v == null || v.trim().length < 2)) {
-                                return 'Enter at least 2 characters';
-                              }
-                              return null;
-                            },
+                        Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: AppPalette.slate100,
+                            borderRadius: BorderRadius.circular(14),
                           ),
-                          const SizedBox(height: 14),
-                        ],
-                        TextFormField(
-                          controller: _emailCtrl,
-                          keyboardType: TextInputType.emailAddress,
-                          decoration: const InputDecoration(
-                            labelText: 'Email Address',
-                            prefixIcon: Icon(Icons.email_outlined),
-                            border: OutlineInputBorder(),
-                          ),
-                          validator: (v) {
-                            if (v == null || !v.contains('@')) return 'Enter a valid email';
-                            return null;
-                          },
-                        ),
-                        const SizedBox(height: 14),
-                        TextFormField(
-                          controller: _passwordCtrl,
-                          obscureText: _obscurePassword,
-                          decoration: InputDecoration(
-                            labelText: 'Password',
-                            prefixIcon: const Icon(Icons.lock_outline),
-                            border: const OutlineInputBorder(),
-                            suffixIcon: IconButton(
-                              icon: Icon(
-                                _obscurePassword ? Icons.visibility_off : Icons.visibility,
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: GestureDetector(
+                                  onTap: () {
+                                    ref.read(authProvider.notifier).clearError();
+                                    setState(() => _isRegister = false);
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(vertical: 10),
+                                    decoration: BoxDecoration(
+                                      color: !_isRegister ? Colors.white : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      'Log In',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: !_isRegister
+                                            ? AppPalette.slate900
+                                            : AppPalette.slate500,
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ),
-                              onPressed: () =>
-                                  setState(() => _obscurePassword = !_obscurePassword),
+                              Expanded(
+                                child: GestureDetector(
+                                  onTap: () {
+                                    ref.read(authProvider.notifier).clearError();
+                                    setState(() => _isRegister = true);
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(vertical: 10),
+                                    decoration: BoxDecoration(
+                                      color: _isRegister ? Colors.white : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      'Sign Up',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: _isRegister
+                                            ? AppPalette.slate900
+                                            : AppPalette.slate500,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        Form(
+                          key: _formKey,
+                          child: Column(
+                            children: [
+                              if (_isRegister) ...[
+                                TextFormField(
+                                  controller: _nameCtrl,
+                                  textCapitalization: TextCapitalization.words,
+                                  decoration: InputDecoration(
+                                    labelText: 'Full Name',
+                                    prefixIcon: const Icon(Icons.person_outline_rounded),
+                                    filled: true,
+                                    fillColor: AppPalette.slate50,
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(16),
+                                      borderSide: const BorderSide(color: AppPalette.slate200),
+                                    ),
+                                    enabledBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(16),
+                                      borderSide: const BorderSide(color: AppPalette.slate200),
+                                    ),
+                                  ),
+                                  validator: (v) {
+                                    if (_isRegister && (v == null || v.trim().length < 2)) {
+                                      return 'Enter at least 2 characters';
+                                    }
+                                    return null;
+                                  },
+                                ),
+                                const SizedBox(height: 14),
+                              ],
+                              TextFormField(
+                                controller: _emailCtrl,
+                                keyboardType: TextInputType.emailAddress,
+                                decoration: InputDecoration(
+                                  labelText: 'Email Address',
+                                  prefixIcon: const Icon(Icons.email_outlined),
+                                  filled: true,
+                                  fillColor: AppPalette.slate50,
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                    borderSide: const BorderSide(color: AppPalette.slate200),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                    borderSide: const BorderSide(color: AppPalette.slate200),
+                                  ),
+                                ),
+                                validator: (v) {
+                                  if (v == null || !v.contains('@')) {
+                                    return 'Enter a valid email';
+                                  }
+                                  return null;
+                                },
+                              ),
+                              const SizedBox(height: 14),
+                              TextFormField(
+                                controller: _passwordCtrl,
+                                obscureText: _obscurePassword,
+                                decoration: InputDecoration(
+                                  labelText: 'Password',
+                                  prefixIcon: const Icon(Icons.lock_outline_rounded),
+                                  filled: true,
+                                  fillColor: AppPalette.slate50,
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                    borderSide: const BorderSide(color: AppPalette.slate200),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                    borderSide: const BorderSide(color: AppPalette.slate200),
+                                  ),
+                                  suffixIcon: IconButton(
+                                    icon: Icon(
+                                      _obscurePassword
+                                          ? Icons.visibility_off_outlined
+                                          : Icons.visibility_outlined,
+                                    ),
+                                    onPressed: () =>
+                                        setState(() => _obscurePassword = !_obscurePassword),
+                                  ),
+                                ),
+                                validator: (v) {
+                                  if (v == null || v.length < 6) {
+                                    return 'Password must be at least 6 characters';
+                                  }
+                                  return null;
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (auth.error != null) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFF1F2),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: const Color(0xFFFECDD3)),
+                            ),
+                            child: Text(
+                              auth.error!,
+                              style: const TextStyle(
+                                color: Color(0xFFBE123C),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
-                          validator: (v) {
-                            if (v == null || v.length < 6) {
-                              return 'Password must be at least 6 characters';
-                            }
-                            return null;
-                          },
+                        ],
+                        const SizedBox(height: 18),
+                        FilledButton(
+                          onPressed: auth.busy ? null : _submit,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppPalette.emerald600,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 15),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                          child: auth.busy
+                              ? const SizedBox(
+                                  height: 20,
+                                  width: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : Text(
+                                  _isRegister ? 'Create Account' : 'Log In',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                  ),
+                                ),
                         ),
                       ],
                     ),
                   ),
-                  if (auth.error != null) ...[
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.errorContainer,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        auth.error!,
-                        style: TextStyle(color: theme.colorScheme.onErrorContainer, fontSize: 13),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 18),
-                  FilledButton(
-                    onPressed: auth.busy ? null : _submit,
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 15),
-                    ),
-                    child: auth.busy
-                        ? const SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                          )
-                        : Text(_isRegister ? 'Create Account' : 'Log In'),
-                  ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
                   OutlinedButton.icon(
                     onPressed: _openServerSettings,
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: AppPalette.slate600,
+                      side: const BorderSide(color: AppPalette.slate200),
+                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    ),
                     icon: const Icon(Icons.cloud_outlined, size: 18),
                     label: Text(
                       urlAsync.when(
@@ -292,6 +440,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         error: (_, __) => 'Configure Cloudflare URL',
                       ),
                       overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                     ),
                   ),
                 ],

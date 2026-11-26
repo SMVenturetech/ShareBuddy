@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../models/models.dart';
 import '../state/app_providers.dart';
 import '../utils/split_utils.dart';
+import '../utils/ui_helpers.dart';
+import 'add_expense_screen.dart';
 import 'group_detail_screen.dart';
+import 'settle_up_modal.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -12,11 +16,25 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
-  int _tabIndex = 0;
+  int _tabIndex = 0; // 0: Home, 1: Friends, 2: Activity, 3: Account
+  String _searchQuery = '';
+  String _activityFilter = 'all'; // 'all' | 'lent' | 'borrowed'
 
   Future<void> _refreshAll() async {
     ref.invalidate(groupsProvider);
     ref.invalidate(summaryProvider);
+  }
+
+  void _showToast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        backgroundColor: AppPalette.slate900,
+      ),
+    );
   }
 
   Future<void> _showCreateGroupDialog() async {
@@ -37,7 +55,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 controller: nameCtrl,
                 textCapitalization: TextCapitalization.words,
                 decoration: const InputDecoration(
-                  labelText: 'Group Name (e.g. Goa Trip, Flat 402)',
+                  labelText: 'Group Name (e.g. Bali Trip, Apt 4B)',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -165,7 +183,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Cloudflare Worker URL'),
+        title: const Text('Cloudflare Backend URL'),
         content: TextField(
           controller: ctrl,
           keyboardType: TextInputType.url,
@@ -190,6 +208,60 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  Future<void> _openGlobalAddExpense(List<GroupSummary> groups, AppUser? user) async {
+    if (user == null) return;
+    if (groups.isEmpty) {
+      _showToast('Create or join a group first to add an expense.');
+      _showCreateGroupDialog();
+      return;
+    }
+    final added = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => AddExpenseScreen(
+          groups: groups,
+          initialGroupId: groups.first.id,
+          currentUserId: user.id,
+        ),
+      ),
+    );
+    if (added == true) {
+      _showToast('Expense added!');
+    }
+  }
+
+  Future<void> _openGlobalSettleUp(
+    List<GroupSummary> groups,
+    OverallSummary? summary,
+    AppUser? user, {
+    String? targetUserId,
+    String? groupId,
+    int? suggestedCents,
+  }) async {
+    if (user == null) return;
+    final friends = summary?.friendBalances ?? [];
+    if (groups.isEmpty || friends.isEmpty) {
+      _showToast('Add a friend to a group first before recording a settlement.');
+      return;
+    }
+
+    final targets = friends
+        .map((f) => SettleUpTarget(userId: f.userId, name: f.name, netCents: f.netCents))
+        .toList();
+
+    final settled = await showSettleUpSheet(
+      context: context,
+      currentUserId: user.id,
+      groups: groups,
+      targets: targets,
+      initialGroupId: groupId ?? groups.first.id,
+      initialTargetUserId: targetUserId,
+      suggestedCents: suggestedCents,
+    );
+    if (settled == true) {
+      _showToast('Settlement recorded!');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(authProvider).user;
@@ -197,331 +269,1428 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final summaryAsync = ref.watch(summaryProvider);
     final workerUrlAsync = ref.watch(workerUrlProvider);
 
+    final groups = groupsAsync.valueOrNull ?? const <GroupSummary>[];
+    final summary = summaryAsync.valueOrNull;
+
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('ShareBuddy', style: TextStyle(fontWeight: FontWeight.bold)),
-        actions: [
-          IconButton(
-            tooltip: 'Join with Invite Code',
-            icon: const Icon(Icons.group_add_outlined),
-            onPressed: _showJoinGroupDialog,
-          ),
-          IconButton(
-            tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh),
-            onPressed: _refreshAll,
-          ),
-        ],
-      ),
-      floatingActionButton: _tabIndex == 0
-          ? FloatingActionButton.extended(
-              onPressed: _showCreateGroupDialog,
-              icon: const Icon(Icons.add),
-              label: const Text('New Group'),
-            )
-          : null,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.groups_outlined),
-            selectedIcon: Icon(Icons.groups),
-            label: 'Groups',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.history_outlined),
-            selectedIcon: Icon(Icons.history),
-            label: 'Activity',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.person_outline),
-            selectedIcon: Icon(Icons.person),
-            label: 'Account',
-          ),
-        ],
-      ),
+      backgroundColor: AppPalette.slate50,
       body: IndexedStack(
         index: _tabIndex,
         children: [
-          // TAB 0: GROUPS
-          RefreshIndicator(
-            onRefresh: _refreshAll,
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
+          _buildDashboardTab(user, groupsAsync, summaryAsync),
+          _buildFriendsTab(groups, summary, user),
+          _buildActivityTab(summaryAsync),
+          _buildAccountTab(user, summary, workerUrlAsync),
+        ],
+      ),
+      bottomNavigationBar: _BottomNavBar(
+        activeIndex: _tabIndex,
+        onSelect: (idx) => setState(() => _tabIndex = idx),
+        onAddTap: () => _openGlobalAddExpense(groups, user),
+      ),
+    );
+  }
+
+  // ---- TAB 0: DASHBOARD / HOME ----
+  Widget _buildDashboardTab(
+    AppUser? user,
+    AsyncValue<List<GroupSummary>> groupsAsync,
+    AsyncValue<OverallSummary?> summaryAsync,
+  ) {
+    final groups = groupsAsync.valueOrNull ?? const <GroupSummary>[];
+    final summary = summaryAsync.valueOrNull;
+    final netCents = summary?.netCents ?? 0;
+    final owedToYou = summary?.totalOwedToYouCents ?? 0;
+    final youOwe = summary?.totalYouOweCents ?? 0;
+    final isPositive = netCents >= 0;
+    final primaryCurrency = groups.isNotEmpty ? groups.first.currency : 'INR';
+
+    return SafeArea(
+      bottom: false,
+      child: RefreshIndicator(
+        onRefresh: _refreshAll,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+          children: [
+            // Header
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                summaryAsync.when(
-                  data: (summary) {
-                    if (summary == null) return const SizedBox.shrink();
-                    return Container(
-                      padding: const EdgeInsets.all(18),
-                      margin: const EdgeInsets.only(bottom: 16),
+                Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
                       decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFF1CC29F), Color(0xFF0E8F74)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
+                        color: AppPalette.slate900,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        initialsOf(user?.name ?? 'SB'),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
                         ),
-                        borderRadius: BorderRadius.circular(18),
                       ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('Owed to you',
-                                    style: TextStyle(color: Colors.white70, fontSize: 12)),
-                                const SizedBox(height: 4),
-                                Text(
-                                  formatCents(summary.totalOwedToYouCents),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ],
-                            ),
+                    ),
+                    const SizedBox(width: 12),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Welcome back,',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: AppPalette.slate500,
                           ),
-                          Container(width: 1, height: 36, color: Colors.white24),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('You owe',
-                                    style: TextStyle(color: Colors.white70, fontSize: 12)),
-                                const SizedBox(height: 4),
-                                Text(
-                                  formatCents(summary.totalYouOweCents),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ],
-                            ),
+                        ),
+                        Text(
+                          user?.name ?? 'ShareBuddy',
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            color: AppPalette.slate900,
                           ),
-                        ],
-                      ),
-                    );
-                  },
-                  loading: () => const SizedBox.shrink(),
-                  error: (_, __) => const SizedBox.shrink(),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
-                groupsAsync.when(
-                  loading: () => const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(32),
-                      child: CircularProgressIndicator(),
-                    ),
+                InkWell(
+                  onTap: () => _showToast('All balances are synced with Cloudflare D1!'),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Stack(
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppPalette.slate200),
+                        ),
+                        child: const Icon(Icons.notifications_none_rounded,
+                            color: AppPalette.slate600),
+                      ),
+                      Positioned(
+                        top: 10,
+                        right: 10,
+                        child: Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: AppPalette.emerald600,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 1.5),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  error: (err, _) => Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        children: [
-                          Text(err.toString(), textAlign: TextAlign.center),
-                          const SizedBox(height: 10),
-                          FilledButton(onPressed: _refreshAll, child: const Text('Retry')),
-                        ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+
+            // Overall Net Balance Card
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: AppPalette.slate200),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'TOTAL NET BALANCE',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.8,
+                                color: AppPalette.slate400,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              netCents == 0
+                                  ? formatCents(0, currency: primaryCurrency)
+                                  : formatCents(netCents, currency: primaryCurrency, signed: true),
+                              style: TextStyle(
+                                fontSize: 28,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.5,
+                                color: netCents == 0
+                                    ? AppPalette.slate800
+                                    : (isPositive ? AppPalette.emerald600 : AppPalette.amber600),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              netCents == 0
+                                  ? 'You are completely settled up!'
+                                  : (isPositive
+                                      ? 'Overall, you are owed ${formatCents(netCents, currency: primaryCurrency)}'
+                                      : 'Overall, you owe ${formatCents(netCents, currency: primaryCurrency)}'),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: AppPalette.slate500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      FilledButton(
+                        onPressed: () => _openGlobalSettleUp(groups, summary, user),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppPalette.slate900,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        child: const Text(
+                          'Settle Up',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppPalette.amber50,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: AppPalette.amber200),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: AppPalette.amber100,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(Icons.north_east_rounded,
+                                    size: 18, color: AppPalette.amber700),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'YOU OWE',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppPalette.amber700,
+                                      ),
+                                    ),
+                                    Text(
+                                      formatCents(youOwe, currency: primaryCurrency),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppPalette.amber700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppPalette.emerald50,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: AppPalette.emerald200),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: AppPalette.emerald100,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(Icons.south_west_rounded,
+                                    size: 18, color: AppPalette.emerald700),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'YOU ARE OWED',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppPalette.emerald700,
+                                      ),
+                                    ),
+                                    Text(
+                                      formatCents(owedToYou, currency: primaryCurrency),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppPalette.emerald700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 22),
+
+            // Active Groups Header + Create/Join Pills
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Your Groups (${groups.length})',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: AppPalette.slate900,
+                  ),
+                ),
+                Row(
+                  children: [
+                    TextButton.icon(
+                      onPressed: _showJoinGroupDialog,
+                      icon: const Icon(Icons.vpn_key_rounded, size: 15),
+                      label: const Text('Join', style: TextStyle(fontSize: 12)),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppPalette.slate600,
+                        visualDensity: VisualDensity.compact,
                       ),
                     ),
-                  ),
-                  data: (groups) {
-                    if (groups.isEmpty) {
-                      return Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
+                    TextButton.icon(
+                      onPressed: _showCreateGroupDialog,
+                      icon: const Icon(Icons.add_rounded, size: 16),
+                      label: const Text('New', style: TextStyle(fontSize: 12)),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppPalette.emerald600,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+
+            groupsAsync.when(
+              loading: () => const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+              error: (err, _) => Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: AppPalette.slate200),
+                ),
+                child: Column(
+                  children: [
+                    Text(err.toString(), textAlign: TextAlign.center),
+                    const SizedBox(height: 8),
+                    FilledButton(onPressed: _refreshAll, child: const Text('Retry')),
+                  ],
+                ),
+              ),
+              data: (items) {
+                if (items.isEmpty) {
+                  return Container(
+                    padding: const EdgeInsets.all(24),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: AppPalette.slate200),
+                    ),
+                    child: Column(
+                      children: [
+                        const Text('🌴', style: TextStyle(fontSize: 34)),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'No groups yet',
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Create a group or join one with a 6-character invite code.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12, color: AppPalette.slate500),
+                        ),
+                        const SizedBox(height: 14),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            FilledButton(
+                              onPressed: _showCreateGroupDialog,
+                              style: FilledButton.styleFrom(
+                                  backgroundColor: AppPalette.emerald600),
+                              child: const Text('Create Group'),
+                            ),
+                            const SizedBox(width: 10),
+                            OutlinedButton(
+                              onPressed: _showJoinGroupDialog,
+                              child: const Text('Join Code'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                }
+
+                return SizedBox(
+                  height: 184,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: items.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 12),
+                    itemBuilder: (_, idx) {
+                      final g = items[idx];
+                      final grad = groupGradientFor(g.id);
+                      final emoji = groupEmojiFor(g.name, g.id);
+                      final bal = g.myNetCents;
+
+                      return InkWell(
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => GroupDetailScreen(groupId: g.id)),
+                          );
+                        },
+                        borderRadius: BorderRadius.circular(24),
+                        child: Container(
+                          width: 188,
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(color: AppPalette.slate200),
+                          ),
                           child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Icon(Icons.group_outlined, size: 48, color: Colors.grey),
-                              const SizedBox(height: 10),
-                              const Text(
-                                'No groups yet',
-                                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                              ),
-                              const SizedBox(height: 6),
-                              const Text(
-                                'Create a new group or join an existing one using an invite code.',
-                                textAlign: TextAlign.center,
-                              ),
-                              const SizedBox(height: 14),
-                              Wrap(
-                                spacing: 10,
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  FilledButton.icon(
-                                    onPressed: _showCreateGroupDialog,
-                                    icon: const Icon(Icons.add),
-                                    label: const Text('Create Group'),
+                                  Container(
+                                    width: 44,
+                                    height: 44,
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        colors: grad,
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                      ),
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Text(emoji, style: const TextStyle(fontSize: 20)),
                                   ),
-                                  OutlinedButton.icon(
-                                    onPressed: _showJoinGroupDialog,
-                                    icon: const Icon(Icons.vpn_key_outlined),
-                                    label: const Text('Join Code'),
+                                  SizedBox(
+                                    width: 68,
+                                    height: 24,
+                                    child: Stack(
+                                      alignment: Alignment.centerRight,
+                                      children: [
+                                        for (var i = 0; i < g.members.take(3).length; i++)
+                                          Positioned(
+                                            right: i * 16.0,
+                                            child: Container(
+                                              width: 24,
+                                              height: 24,
+                                              decoration: BoxDecoration(
+                                                color: avatarColorFor(g.members[i].id),
+                                                shape: BoxShape.circle,
+                                                border: Border.all(color: Colors.white, width: 1.5),
+                                              ),
+                                              alignment: Alignment.center,
+                                              child: Text(
+                                                initialsOf(g.members[i].name),
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 9,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
                                   ),
                                 ],
+                              ),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    g.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppPalette.slate900,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${g.memberCount} members • ${g.inviteCode}',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: AppPalette.slate400,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.only(top: 8),
+                                decoration: const BoxDecoration(
+                                  border: Border(top: BorderSide(color: AppPalette.slate100)),
+                                ),
+                                child: bal == 0
+                                    ? const Row(
+                                        children: [
+                                          Icon(Icons.check_circle_outline_rounded,
+                                              size: 14, color: AppPalette.slate400),
+                                          SizedBox(width: 4),
+                                          Text(
+                                            'Settled up',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                              color: AppPalette.slate400,
+                                            ),
+                                          ),
+                                        ],
+                                      )
+                                    : Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            bal > 0 ? 'YOU ARE OWED' : 'YOU OWE',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w700,
+                                              color: bal > 0
+                                                  ? AppPalette.emerald600
+                                                  : AppPalette.amber600,
+                                            ),
+                                          ),
+                                          Text(
+                                            formatCents(bal.abs(), currency: g.currency),
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w700,
+                                              color: bal > 0
+                                                  ? AppPalette.emerald600
+                                                  : AppPalette.amber600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                               ),
                             ],
                           ),
                         ),
                       );
-                    }
+                    },
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 22),
 
-                    return Column(
-                      children: groups.map((g) {
-                        final net = g.myNetCents;
-                        return Card(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          child: ListTile(
-                            onTap: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => GroupDetailScreen(groupId: g.id),
-                                ),
-                              );
-                            },
-                            leading: CircleAvatar(
-                              backgroundColor: const Color(0xFF1CC29F).withOpacity(0.16),
-                              child: const Icon(Icons.folder_shared_outlined,
-                                  color: Color(0xFF0E8F74)),
-                            ),
-                            title: Text(g.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                            subtitle: Text('${g.memberCount} members • Code: ${g.inviteCode}'),
-                            trailing: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  net == 0
-                                      ? 'settled'
-                                      : (net > 0 ? 'owed to you' : 'you owe'),
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: net > 0
-                                        ? Colors.green.shade700
-                                        : (net < 0 ? Colors.orange.shade800 : Colors.grey),
-                                  ),
-                                ),
-                                if (net != 0)
-                                  Text(
-                                    formatCents(net.abs(), currency: g.currency),
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      color: net > 0
-                                          ? Colors.green.shade700
-                                          : Colors.orange.shade800,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        );
-                      }).toList(),
-                    );
-                  },
+            // Recent Activity Feed
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Recent Activity',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: AppPalette.slate900,
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _tabIndex = 2),
+                  child: const Text(
+                    'See all',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppPalette.emerald600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            _buildActivityListCard((summary?.recentActivity ?? []).take(5).toList()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ---- TAB 1: FRIENDS & BALANCES ----
+  Widget _buildFriendsTab(
+    List<GroupSummary> groups,
+    OverallSummary? summary,
+    AppUser? user,
+  ) {
+    final friends = (summary?.friendBalances ?? [])
+        .where((f) => f.name.toLowerCase().contains(_searchQuery.toLowerCase()))
+        .toList();
+
+    return SafeArea(
+      bottom: false,
+      child: RefreshIndicator(
+        onRefresh: _refreshAll,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
+          children: [
+            const Text(
+              'Friends & Balances',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: AppPalette.slate900,
+              ),
+            ),
+            const SizedBox(height: 2),
+            const Text(
+              'Track individual balances and settle up in one tap',
+              style: TextStyle(fontSize: 12, color: AppPalette.slate500),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              onChanged: (v) => setState(() => _searchQuery = v),
+              decoration: InputDecoration(
+                hintText: 'Search friends by name...',
+                hintStyle: const TextStyle(color: AppPalette.slate400, fontSize: 14),
+                prefixIcon: const Icon(Icons.search_rounded, color: AppPalette.slate400),
+                filled: true,
+                fillColor: Colors.white,
+                contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  borderSide: const BorderSide(color: AppPalette.slate200),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  borderSide: const BorderSide(color: AppPalette.slate200),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: AppPalette.slate200),
+              ),
+              child: friends.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.all(28),
+                      child: Text(
+                        _searchQuery.isNotEmpty
+                            ? 'No friends matching "$_searchQuery"'
+                            : 'Invite friends to a group to track balances together.',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 12, color: AppPalette.slate400),
+                      ),
+                    )
+                  : Column(
+                      children: [
+                        for (var i = 0; i < friends.length; i++) ...[
+                          if (i > 0) const Divider(height: 1, color: AppPalette.slate100),
+                          _buildFriendRow(friends[i], groups, summary, user),
+                        ],
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFriendRow(
+    FriendBalance friend,
+    List<GroupSummary> groups,
+    OverallSummary? summary,
+    AppUser? user,
+  ) {
+    final bal = friend.netCents;
+    final isSettled = bal == 0;
+    final owesYou = bal > 0;
+
+    return Padding(
+      padding: const EdgeInsets.all(14),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: avatarColorFor(friend.userId),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              initialsOf(friend.name),
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  friend.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppPalette.slate900,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  isSettled
+                      ? 'Settled up'
+                      : (owesYou
+                          ? 'owes you ${formatCents(bal, currency: friend.currency)}'
+                          : 'you owe ${formatCents(bal.abs(), currency: friend.currency)}'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: isSettled
+                        ? AppPalette.slate400
+                        : (owesYou ? AppPalette.emerald600 : AppPalette.amber600),
+                  ),
                 ),
               ],
             ),
           ),
+          if (isSettled)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: AppPalette.slate100,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Text(
+                'Even',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: AppPalette.slate500,
+                ),
+              ),
+            )
+          else if (owesYou)
+            Row(
+              children: [
+                TextButton(
+                  onPressed: () => _showToast('Reminder noted for ${friend.name}'),
+                  style: TextButton.styleFrom(
+                    backgroundColor: AppPalette.slate100,
+                    foregroundColor: AppPalette.slate600,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    minimumSize: Size.zero,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  child: const Text('Remind', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                ),
+                const SizedBox(width: 6),
+                TextButton(
+                  onPressed: () => _openGlobalSettleUp(
+                    groups,
+                    summary,
+                    user,
+                    targetUserId: friend.userId,
+                    groupId: friend.defaultGroupId,
+                    suggestedCents: bal.abs(),
+                  ),
+                  style: TextButton.styleFrom(
+                    backgroundColor: AppPalette.emerald50,
+                    foregroundColor: AppPalette.emerald700,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    minimumSize: Size.zero,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  child: const Text('Settle', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                ),
+              ],
+            )
+          else
+            FilledButton(
+              onPressed: () => _openGlobalSettleUp(
+                groups,
+                summary,
+                user,
+                targetUserId: friend.userId,
+                groupId: friend.defaultGroupId,
+                suggestedCents: bal.abs(),
+              ),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppPalette.amber600,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                minimumSize: Size.zero,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              child: const Text('Settle Up', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+            ),
+        ],
+      ),
+    );
+  }
 
-          // TAB 1: ACTIVITY
-          RefreshIndicator(
-            onRefresh: _refreshAll,
-            child: summaryAsync.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
+  // ---- TAB 2: ACTIVITY ----
+  Widget _buildActivityTab(AsyncValue<OverallSummary?> summaryAsync) {
+    return SafeArea(
+      bottom: false,
+      child: RefreshIndicator(
+        onRefresh: _refreshAll,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
+          children: [
+            const Text(
+              'Activity Feed',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: AppPalette.slate900,
+              ),
+            ),
+            const SizedBox(height: 2),
+            const Text(
+              'Complete history of shared bills & settlements',
+              style: TextStyle(fontSize: 12, color: AppPalette.slate500),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                _FilterPill(
+                  label: 'All Activity',
+                  active: _activityFilter == 'all',
+                  onTap: () => setState(() => _activityFilter = 'all'),
+                ),
+                const SizedBox(width: 8),
+                _FilterPill(
+                  label: 'You Lent',
+                  active: _activityFilter == 'lent',
+                  onTap: () => setState(() => _activityFilter = 'lent'),
+                ),
+                const SizedBox(width: 8),
+                _FilterPill(
+                  label: 'You Borrowed',
+                  active: _activityFilter == 'borrowed',
+                  onTap: () => setState(() => _activityFilter = 'borrowed'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            summaryAsync.when(
+              loading: () => const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator())),
               error: (err, _) => Center(child: Text(err.toString())),
               data: (summary) {
-                final items = summary?.recentActivity ?? [];
-                if (items.isEmpty) {
-                  return ListView(
-                    children: const [
-                      SizedBox(height: 120),
-                      Center(child: Text('No recent expenses or settlements.')),
-                    ],
-                  );
-                }
-                return ListView.builder(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: items.length,
-                  itemBuilder: (context, idx) {
-                    final item = items[idx];
-                    final isSettlement = item.type == 'settlement';
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      child: ListTile(
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => GroupDetailScreen(groupId: item.groupId),
-                            ),
-                          );
-                        },
-                        leading: CircleAvatar(
-                          backgroundColor: isSettlement
-                              ? Colors.green.withOpacity(0.15)
-                              : const Color(0xFF1CC29F).withOpacity(0.15),
-                          child: Icon(
-                            isSettlement ? Icons.handshake_outlined : Icons.receipt_outlined,
-                            color: isSettlement ? Colors.green : const Color(0xFF0E8F74),
-                          ),
-                        ),
-                        title: Text(item.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: Text('${item.subtitle} • ${item.groupName}'),
-                        trailing: Text(
-                          formatCents(item.amountCents, currency: item.currency),
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    );
-                  },
-                );
+                final raw = summary?.recentActivity ?? [];
+                final filtered = raw.where((item) {
+                  if (_activityFilter == 'lent') return item.impactType == 'lent';
+                  if (_activityFilter == 'borrowed') return item.impactType == 'borrowed';
+                  return true;
+                }).toList();
+                return _buildActivityListCard(filtered);
               },
             ),
-          ),
+          ],
+        ),
+      ),
+    );
+  }
 
-          // TAB 2: ACCOUNT
-          ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Card(
-                child: ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: const Color(0xFF1CC29F),
-                    child: Text(
-                      (user?.name.isNotEmpty == true) ? user!.name[0].toUpperCase() : 'U',
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+  Widget _buildActivityListCard(List<ActivityItem> items) {
+    if (items.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(28),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: AppPalette.slate200),
+        ),
+        child: const Text(
+          'No matching activity yet.',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 13, color: AppPalette.slate400),
+        ),
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: AppPalette.slate200),
+      ),
+      child: Column(
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) const Divider(height: 1, color: AppPalette.slate100),
+            InkWell(
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => GroupDetailScreen(groupId: items[i].groupId)),
+                );
+              },
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    Builder(builder: (_) {
+                      final cat = categoryVisualFor(items[i].category);
+                      return Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: cat.bg,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: cat.border),
+                        ),
+                        child: Icon(cat.icon, size: 20, color: cat.fg),
+                      );
+                    }),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            items[i].title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: AppPalette.slate900,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${items[i].subtitle} ${formatCents(items[i].amountCents, currency: items[i].currency)} • ${formatRelativeDate(items[i].createdAt)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, color: AppPalette.slate500),
+                          ),
+                          const SizedBox(height: 4),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppPalette.slate100,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              '${groupEmojiFor(items[i].groupName, items[i].groupId)} ${items[i].groupName}',
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600,
+                                color: AppPalette.slate600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _buildActivityImpact(items[i]),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActivityImpact(ActivityItem item) {
+    switch (item.impactType) {
+      case 'lent':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            const Text('you lent', style: TextStyle(fontSize: 11, color: AppPalette.emerald600)),
+            Text(
+              formatCents(item.impactCents, currency: item.currency),
+              style: const TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w700, color: AppPalette.emerald600),
+            ),
+          ],
+        );
+      case 'borrowed':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            const Text('you borrowed', style: TextStyle(fontSize: 11, color: AppPalette.amber600)),
+            Text(
+              formatCents(item.impactCents, currency: item.currency),
+              style: const TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w700, color: AppPalette.amber600),
+            ),
+          ],
+        );
+      case 'settled_paid':
+      case 'settled_received':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text(
+              item.impactType == 'settled_paid' ? 'You paid' : 'You received',
+              style: const TextStyle(fontSize: 11, color: AppPalette.slate400),
+            ),
+            Text(
+              formatCents(item.impactCents, currency: item.currency),
+              style: const TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w700, color: AppPalette.slate800),
+            ),
+          ],
+        );
+      default:
+        return const Text(
+          'not involved',
+          style: TextStyle(fontSize: 11, color: AppPalette.slate400),
+        );
+    }
+  }
+
+  // ---- TAB 3: ACCOUNT ----
+  Widget _buildAccountTab(
+    AppUser? user,
+    OverallSummary? summary,
+    AsyncValue<String> workerUrlAsync,
+  ) {
+    return SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
+        children: [
+          const Text(
+            'Account',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              color: AppPalette.slate900,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: AppPalette.slate200),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: AppPalette.slate900,
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    initialsOf(user?.name ?? 'SB'),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 18,
                     ),
                   ),
-                  title: Text(user?.name ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text(user?.email ?? ''),
                 ),
-              ),
-              const SizedBox(height: 12),
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.cloud_outlined),
-                  title: const Text('Cloudflare Backend URL'),
-                  subtitle: workerUrlAsync.when(
-                    data: (u) => Text(u),
-                    loading: () => const Text('Loading...'),
-                    error: (_, __) => const Text('Not configured'),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        user?.name ?? '',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: AppPalette.slate900,
+                        ),
+                      ),
+                      Text(
+                        user?.email ?? '',
+                        style: const TextStyle(fontSize: 12, color: AppPalette.slate500),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: AppPalette.emerald50,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Text(
+                          'ShareBuddy Cloud',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: AppPalette.emerald700,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  trailing: const Icon(Icons.edit_outlined),
-                  onTap: _editWorkerUrlDialog,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: AppPalette.slate200),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'TOTAL OWED TO YOU',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: AppPalette.slate400,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        formatCents(summary?.totalOwedToYouCents ?? 0),
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: AppPalette.emerald600,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(height: 20),
-              OutlinedButton.icon(
-                onPressed: () => ref.read(authProvider.notifier).logout(),
-                icon: const Icon(Icons.logout, color: Colors.red),
-                label: const Text('Log Out', style: TextStyle(color: Colors.red)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: AppPalette.slate200),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'TOTAL YOU OWE',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: AppPalette.slate400,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        formatCents(summary?.totalYouOweCents ?? 0),
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: AppPalette.amber600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),
+          const SizedBox(height: 16),
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: AppPalette.slate200),
+            ),
+            child: Column(
+              children: [
+                ListTile(
+                  onTap: _editWorkerUrlDialog,
+                  leading: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: AppPalette.slate100,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.cloud_outlined, size: 20, color: AppPalette.slate600),
+                  ),
+                  title: const Text(
+                    'Cloudflare Backend URL',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: workerUrlAsync.when(
+                    data: (u) => Text(u, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    loading: () => const Text('Loading...'),
+                    error: (_, __) => const Text('Not configured'),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded, color: AppPalette.slate400),
+                ),
+                const Divider(height: 1, color: AppPalette.slate100),
+                ListTile(
+                  onTap: () => ref.read(authProvider.notifier).logout(),
+                  leading: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF1F2),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.logout_rounded, size: 20, color: Color(0xFFE11D48)),
+                  ),
+                  title: const Text(
+                    'Log Out',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFFE11D48),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
+      ),
+    );
+  }
+}
+
+class _FilterPill extends StatelessWidget {
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _FilterPill({
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: active ? AppPalette.slate900 : Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: active ? AppPalette.slate900 : AppPalette.slate200,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: active ? Colors.white : AppPalette.slate600,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BottomNavBar extends StatelessWidget {
+  final int activeIndex;
+  final ValueChanged<int> onSelect;
+  final VoidCallback onAddTap;
+
+  const _BottomNavBar({
+    required this.activeIndex,
+    required this.onSelect,
+    required this.onAddTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(top: BorderSide(color: AppPalette.slate200)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 68,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              _NavItem(
+                icon: Icons.home_rounded,
+                label: 'Home',
+                active: activeIndex == 0,
+                onTap: () => onSelect(0),
+              ),
+              _NavItem(
+                icon: Icons.people_alt_rounded,
+                label: 'Friends',
+                active: activeIndex == 1,
+                onTap: () => onSelect(1),
+              ),
+              Transform.translate(
+                offset: const Offset(0, -14),
+                child: InkWell(
+                  onTap: onAddTap,
+                  borderRadius: BorderRadius.circular(18),
+                  child: Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [AppPalette.emerald600, AppPalette.teal500],
+                        begin: Alignment.bottomLeft,
+                        end: Alignment.topRight,
+                      ),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: AppPalette.slate50, width: 4),
+                      boxShadow: [
+                        BoxShadow(
+                          color: AppPalette.emerald600.withOpacity(0.35),
+                          blurRadius: 14,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: const Icon(Icons.add_rounded, color: Colors.white, size: 30),
+                  ),
+                ),
+              ),
+              _NavItem(
+                icon: Icons.show_chart_rounded,
+                label: 'Activity',
+                active: activeIndex == 2,
+                onTap: () => onSelect(2),
+              ),
+              _NavItem(
+                icon: Icons.person_rounded,
+                label: 'Account',
+                active: activeIndex == 3,
+                onTap: () => onSelect(3),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _NavItem({
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = active ? AppPalette.emerald600 : AppPalette.slate400;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 22, color: color),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                color: color,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

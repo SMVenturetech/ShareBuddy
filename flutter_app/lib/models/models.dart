@@ -9,6 +9,12 @@ class AppUser {
     required this.email,
   });
 
+  String get shortName {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return 'User';
+    return trimmed.split(RegExp(r'\s+')).first;
+  }
+
   factory AppUser.fromJson(Map<String, dynamic> json) {
     return AppUser(
       id: json['id'] as String,
@@ -33,6 +39,7 @@ class GroupSummary {
   final String createdAt;
   final int memberCount;
   final int myNetCents;
+  final List<AppUser> members;
 
   const GroupSummary({
     required this.id,
@@ -43,9 +50,11 @@ class GroupSummary {
     required this.createdAt,
     required this.memberCount,
     required this.myNetCents,
+    this.members = const [],
   });
 
   factory GroupSummary.fromJson(Map<String, dynamic> json) {
+    final rawMembers = (json['members'] as List<dynamic>? ?? []);
     return GroupSummary(
       id: json['id'] as String,
       name: json['name'] as String,
@@ -55,6 +64,9 @@ class GroupSummary {
       createdAt: (json['createdAt'] as String?) ?? '',
       memberCount: (json['memberCount'] as num?)?.toInt() ?? 1,
       myNetCents: (json['myNetCents'] as num?)?.toInt() ?? 0,
+      members: rawMembers
+          .map((e) => AppUser.fromJson(e as Map<String, dynamic>))
+          .toList(),
     );
   }
 }
@@ -116,7 +128,7 @@ class ExpenseItem {
       paidBy: json['paidBy'] as String,
       paidByName: (json['paidByName'] as String?) ?? 'Unknown',
       splitType: (json['splitType'] as String?) ?? 'equal',
-      category: (json['category'] as String?) ?? 'general',
+      category: (json['category'] as String?) ?? 'Other',
       expenseDate: (json['expenseDate'] as String?) ?? '',
       createdAt: (json['createdAt'] as String?) ?? '',
       splits: rawSplits
@@ -263,15 +275,49 @@ class GroupDetail {
   }
 }
 
+class FriendBalance {
+  final String userId;
+  final String name;
+  final String email;
+  final int netCents;
+  final String currency;
+  final String defaultGroupId;
+
+  const FriendBalance({
+    required this.userId,
+    required this.name,
+    required this.email,
+    required this.netCents,
+    required this.currency,
+    required this.defaultGroupId,
+  });
+
+  String get shortName => name.trim().split(RegExp(r'\s+')).first;
+
+  factory FriendBalance.fromJson(Map<String, dynamic> json) {
+    return FriendBalance(
+      userId: json['userId'] as String,
+      name: json['name'] as String,
+      email: (json['email'] as String?) ?? '',
+      netCents: (json['netCents'] as num?)?.toInt() ?? 0,
+      currency: (json['currency'] as String?) ?? 'INR',
+      defaultGroupId: (json['defaultGroupId'] as String?) ?? '',
+    );
+  }
+}
+
 class ActivityItem {
   final String id;
   final String type;
   final String groupId;
   final String groupName;
   final String currency;
+  final String category;
   final String title;
   final String subtitle;
   final int amountCents;
+  final String impactType;
+  final int impactCents;
   final String createdAt;
 
   const ActivityItem({
@@ -280,9 +326,12 @@ class ActivityItem {
     required this.groupId,
     required this.groupName,
     required this.currency,
+    required this.category,
     required this.title,
     required this.subtitle,
     required this.amountCents,
+    required this.impactType,
+    required this.impactCents,
     required this.createdAt,
   });
 
@@ -293,9 +342,12 @@ class ActivityItem {
       groupId: json['groupId'] as String,
       groupName: json['groupName'] as String,
       currency: (json['currency'] as String?) ?? 'INR',
+      category: (json['category'] as String?) ?? 'Other',
       title: json['title'] as String,
       subtitle: json['subtitle'] as String,
       amountCents: (json['amountCents'] as num).toInt(),
+      impactType: (json['impactType'] as String?) ?? 'not_involved',
+      impactCents: (json['impactCents'] as num?)?.toInt() ?? 0,
       createdAt: json['createdAt'] as String,
     );
   }
@@ -305,16 +357,21 @@ class OverallSummary {
   final int totalOwedToYouCents;
   final int totalYouOweCents;
   final int netCents;
+  final List<FriendBalance> friendBalances;
   final List<ActivityItem> recentActivity;
 
   const OverallSummary({
     required this.totalOwedToYouCents,
     required this.totalYouOweCents,
     required this.netCents,
+    required this.friendBalances,
     required this.recentActivity,
   });
 
   factory OverallSummary.fromJson(Map<String, dynamic> json) {
+    final friends = (json['friendBalances'] as List<dynamic>? ?? [])
+        .map((e) => FriendBalance.fromJson(e as Map<String, dynamic>))
+        .toList();
     final activity = (json['recentActivity'] as List<dynamic>? ?? [])
         .map((e) => ActivityItem.fromJson(e as Map<String, dynamic>))
         .toList();
@@ -322,6 +379,7 @@ class OverallSummary {
       totalOwedToYouCents: (json['totalOwedToYouCents'] as num?)?.toInt() ?? 0,
       totalYouOweCents: (json['totalYouOweCents'] as num?)?.toInt() ?? 0,
       netCents: (json['netCents'] as num?)?.toInt() ?? 0,
+      friendBalances: friends,
       recentActivity: activity,
     );
   }
