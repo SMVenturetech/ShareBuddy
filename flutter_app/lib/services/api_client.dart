@@ -39,6 +39,9 @@ class ApiClient {
     bool authenticated = true,
   }) async {
     final baseUrl = await storage.getBaseUrl();
+    if (baseUrl.isEmpty) {
+      throw ApiException('Please configure your Cloudflare Backend URL first.');
+    }
     final uri = Uri.parse('$baseUrl$path');
     final headers = await _headers(authenticated: authenticated);
 

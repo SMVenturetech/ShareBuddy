@@ -55,7 +55,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 controller: nameCtrl,
                 textCapitalization: TextCapitalization.words,
                 decoration: const InputDecoration(
-                  labelText: 'Group Name (e.g. Bali Trip, Apt 4B)',
+                  labelText: 'Group Name',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -135,7 +135,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 textCapitalization: TextCapitalization.characters,
                 decoration: const InputDecoration(
                   labelText: 'Invite Code',
-                  hintText: 'e.g. X7K2M9',
+                  hintText: 'Enter 6-character code',
                   border: OutlineInputBorder(),
                 ),
               ),

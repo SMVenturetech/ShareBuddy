@@ -435,9 +435,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     icon: const Icon(Icons.cloud_outlined, size: 18),
                     label: Text(
                       urlAsync.when(
-                        data: (u) => 'Server: ${u.replaceFirst('https://', '')}',
-                        loading: () => 'Configure Cloudflare URL',
-                        error: (_, __) => 'Configure Cloudflare URL',
+                        data: (u) => u.isEmpty
+                            ? 'Configure Cloudflare Backend URL'
+                            : 'Server: ${u.replaceFirst('https://', '')}',
+                        loading: () => 'Configure Cloudflare Backend URL',
+                        error: (_, __) => 'Configure Cloudflare Backend URL',
                       ),
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),

@@ -353,7 +353,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                           controller: _descCtrl,
                           textCapitalization: TextCapitalization.sentences,
                           decoration: InputDecoration(
-                            hintText: 'e.g., Sunset Beach Dinner, Uber to Airport...',
+                            hintText: 'What was this expense for?',
                             filled: true,
                             fillColor: AppPalette.slate50,
                             border: OutlineInputBorder(

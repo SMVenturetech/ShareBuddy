@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ShareBuddy — Interactive UI Preview</title>
+  <title>ShareBuddy — Web App</title>
   <style>
     :root {
       --slate-50: #f8fafc;
@@ -26,6 +26,9 @@
       --amber-200: #fde68a;
       --amber-600: #d97706;
       --amber-700: #b45309;
+      --rose-50: #fff1f2;
+      --rose-200: #fecdd3;
+      --rose-700: #be123c;
     }
 
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
@@ -35,7 +38,6 @@
       min-height: 100vh;
       background: #e2e8f0;
       display: flex;
-      flex-direction: column;
       align-items: center;
       justify-content: center;
       padding: 16px;
@@ -57,134 +59,33 @@
       overflow: hidden;
     }
 
-    .main-scroll {
-      flex: 1;
-      overflow-y: auto;
-      padding-bottom: 104px;
-    }
-
+    .main-scroll { flex: 1; overflow-y: auto; padding-bottom: 104px; }
     .main-scroll::-webkit-scrollbar, .h-scroll::-webkit-scrollbar { display: none; }
 
     .toast {
-      position: absolute;
-      top: 18px;
-      left: 50%;
-      transform: translateX(-50%);
-      width: 90%;
-      max-width: 360px;
-      background: var(--slate-900);
-      color: white;
-      padding: 12px 16px;
-      border-radius: 16px;
-      font-size: 13px;
-      font-weight: 500;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      z-index: 60;
+      position: absolute; top: 18px; left: 50%; transform: translateX(-50%);
+      width: 90%; max-width: 360px; background: var(--slate-900); color: white;
+      padding: 12px 16px; border-radius: 16px; font-size: 13px; font-weight: 500;
+      display: flex; align-items: center; gap: 10px; z-index: 60;
       box-shadow: 0 12px 24px rgba(15, 23, 42, 0.25);
     }
 
-    .toast-check {
-      width: 24px;
-      height: 24px;
-      border-radius: 999px;
-      background: rgba(16, 185, 129, 0.2);
-      color: #34d399;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-weight: 800;
-      flex-shrink: 0;
-    }
-
     .pad-page { padding: 22px 20px 0; }
-    .stack-6 > * + * { margin-top: 22px; }
+    .stack-6 > * + * { margin-top: 20px; }
     .stack-4 > * + * { margin-top: 14px; }
-
     .row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
     .row-start { display: flex; align-items: center; gap: 12px; min-width: 0; }
 
     .avatar-sq {
-      width: 42px; height: 42px;
-      border-radius: 14px;
+      width: 42px; height: 42px; border-radius: 14px;
       display: flex; align-items: center; justify-content: center;
       font-weight: 700; font-size: 13px; color: white; flex-shrink: 0;
     }
 
-    .bell-btn {
-      width: 42px; height: 42px; border-radius: 14px;
-      background: white; border: 1px solid var(--slate-200);
-      display: flex; align-items: center; justify-content: center;
-      cursor: pointer; position: relative; font-size: 18px;
-    }
-
-    .bell-dot {
-      width: 8px; height: 8px; border-radius: 999px;
-      background: var(--emerald-600);
-      position: absolute; top: 9px; right: 9px; border: 2px solid white;
-    }
-
     .card {
-      background: white;
-      border: 1px solid var(--slate-200);
-      border-radius: 24px;
-      padding: 20px;
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+      background: white; border: 1px solid var(--slate-200);
+      border-radius: 24px; padding: 20px;
     }
-
-    .net-label {
-      font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
-      text-transform: uppercase; color: var(--slate-400);
-    }
-
-    .net-value {
-      font-size: 30px; font-weight: 800; letter-spacing: -0.02em; margin-top: 4px;
-    }
-
-    .btn-dark {
-      background: var(--slate-900); color: white; border: none;
-      border-radius: 12px; padding: 9px 14px; font-size: 12px; font-weight: 700;
-      cursor: pointer;
-    }
-
-    .pill-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
-    .summary-pill {
-      border-radius: 16px; padding: 12px; display: flex; align-items: center; gap: 10px;
-    }
-    .summary-pill.amber { background: var(--amber-50); border: 1px solid var(--amber-200); }
-    .summary-pill.emerald { background: var(--emerald-50); border: 1px solid var(--emerald-200); }
-    .pill-icon {
-      width: 34px; height: 34px; border-radius: 10px;
-      display: flex; align-items: center; justify-content: center; font-weight: 800; flex-shrink: 0;
-    }
-    .summary-pill.amber .pill-icon { background: var(--amber-100); color: var(--amber-700); }
-    .summary-pill.emerald .pill-icon { background: var(--emerald-100); color: var(--emerald-700); }
-
-    .h-scroll {
-      display: flex; gap: 12px; overflow-x: auto; padding: 2px 20px 6px; margin: 0 -20px;
-    }
-
-    .group-card {
-      width: 186px; flex-shrink: 0; background: white; border: 1px solid var(--slate-200);
-      border-radius: 24px; padding: 16px; text-align: left; cursor: pointer;
-      display: flex; flex-direction: column; justify-content: space-between; gap: 14px;
-      transition: transform 0.12s ease;
-    }
-    .group-card:hover { transform: translateY(-2px); }
-
-    .group-emoji-box {
-      width: 44px; height: 44px; border-radius: 14px;
-      display: flex; align-items: center; justify-content: center; font-size: 20px; color: white;
-    }
-
-    .avatar-stack { display: flex; }
-    .avatar-mini {
-      width: 24px; height: 24px; border-radius: 999px; color: white;
-      font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center;
-      border: 2px solid white; margin-left: -6px;
-    }
-    .avatar-mini:first-child { margin-left: 0; }
 
     .list-card {
       background: white; border: 1px solid var(--slate-200);
@@ -197,68 +98,66 @@
     .list-row:first-child { border-top: none; }
     .list-row:hover { background: var(--slate-50); }
 
-    .cat-box {
-      width: 42px; height: 42px; border-radius: 14px;
-      display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0;
-    }
-
-    .group-badge {
-      display: inline-block; margin-top: 4px; font-size: 10px; font-weight: 600;
-      padding: 2px 7px; border-radius: 6px; background: var(--slate-100); color: var(--slate-600);
-    }
-
-    .group-banner {
-      color: white; padding: 22px 20px 24px;
-      border-bottom-left-radius: 32px; border-bottom-right-radius: 32px;
-      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14);
-    }
-
-    .glass-btn {
-      width: 38px; height: 38px; border-radius: 14px;
-      background: rgba(255, 255, 255, 0.18); border: none; color: white;
-      display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 17px;
-    }
-
-    .glass-status {
-      margin-top: 18px; background: rgba(255, 255, 255, 0.16);
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      border-radius: 18px; padding: 14px;
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    }
-
     .pill-tabs {
-      background: rgba(226, 232, 240, 0.75); padding: 4px; border-radius: 16px;
+      background: rgba(226, 232, 240, 0.75); padding: 4px; border-radius: 14px;
       display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
     }
     .pill-tabs.three { grid-template-columns: repeat(3, 1fr); }
     .pill-tab {
-      border: none; background: transparent; padding: 9px; border-radius: 12px;
+      border: none; background: transparent; padding: 9px; border-radius: 10px;
       font-size: 12px; font-weight: 700; color: var(--slate-600); cursor: pointer;
     }
     .pill-tab.active { background: white; color: var(--slate-900); box-shadow: 0 1px 3px rgba(0,0,0,0.06); }
 
+    .field-input, .field-select {
+      width: 100%; padding: 11px 13px; border-radius: 14px;
+      border: 1px solid var(--slate-200); background: var(--slate-50);
+      font-size: 13px; font-weight: 600; outline: none;
+    }
+
+    .btn-emerald {
+      width: 100%; padding: 14px; border: none; border-radius: 16px;
+      background: var(--emerald-600); color: white; font-size: 14px; font-weight: 700; cursor: pointer;
+    }
+    .btn-dark {
+      background: var(--slate-900); color: white; border: none;
+      border-radius: 12px; padding: 9px 14px; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .btn-outline {
+      width: 100%; padding: 12px; border: 1px solid var(--slate-200); border-radius: 16px;
+      background: white; color: var(--slate-600); font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+
+    .error-box {
+      background: var(--rose-50); border: 1px solid var(--rose-200);
+      color: var(--rose-700); padding: 10px 12px; border-radius: 12px;
+      font-size: 12px; font-weight: 600;
+    }
+
+    .h-scroll { display: flex; gap: 12px; overflow-x: auto; padding: 2px 20px 6px; margin: 0 -20px; }
+    .group-card {
+      width: 186px; flex-shrink: 0; background: white; border: 1px solid var(--slate-200);
+      border-radius: 24px; padding: 16px; text-align: left; cursor: pointer;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 14px;
+    }
+
     .bottom-nav {
       position: absolute; bottom: 0; left: 0; right: 0;
-      background: rgba(255, 255, 255, 0.96); backdrop-filter: blur(8px);
-      border-top: 1px solid var(--slate-200);
+      background: rgba(255, 255, 255, 0.96); border-top: 1px solid var(--slate-200);
       height: 76px; padding: 6px 12px 12px;
       display: flex; align-items: center; justify-content: space-around; z-index: 20;
     }
-
     .nav-btn {
       border: none; background: transparent; cursor: pointer;
       display: flex; flex-direction: column; align-items: center; gap: 3px;
       color: var(--slate-400); font-size: 11px; font-weight: 600; padding: 4px 10px;
     }
     .nav-btn.active { color: var(--emerald-600); }
-
     .plus-fab {
-      transform: translateY(-16px);
-      width: 56px; height: 56px; border-radius: 18px;
+      transform: translateY(-16px); width: 56px; height: 56px; border-radius: 18px;
       background: linear-gradient(135deg, var(--emerald-600), var(--teal-500));
       color: white; border: 4px solid var(--slate-50);
       font-size: 28px; font-weight: 700; cursor: pointer;
-      display: flex; align-items: center; justify-content: center;
       box-shadow: 0 10px 22px rgba(5, 150, 105, 0.35);
     }
 
@@ -276,84 +175,56 @@
       display: flex; align-items: center; justify-content: space-between;
     }
     .sheet-body { padding: 18px; overflow-y: auto; }
-    .amount-box {
-      background: var(--slate-50); border: 1px solid var(--slate-200);
-      border-radius: 22px; padding: 18px; text-align: center;
-    }
-    .amount-input {
-      border: none; background: transparent; font-size: 34px; font-weight: 800;
-      width: 160px; text-align: center; outline: none; color: var(--slate-900);
-    }
-    .field-input, .field-select {
-      width: 100%; padding: 11px 13px; border-radius: 14px;
-      border: 1px solid var(--slate-200); background: var(--slate-50);
-      font-size: 13px; font-weight: 600; outline: none;
-    }
-    .btn-emerald {
-      width: 100%; padding: 14px; border: none; border-radius: 16px;
-      background: var(--emerald-600); color: white; font-size: 14px; font-weight: 700; cursor: pointer;
-    }
-
     .pos { color: var(--emerald-600); }
     .neg { color: var(--amber-600); }
     .muted { color: var(--slate-400); }
-    .chip-sm {
-      border: none; border-radius: 10px; padding: 6px 10px; font-size: 11px; font-weight: 700; cursor: pointer;
-    }
+    .chip-sm { border: none; border-radius: 10px; padding: 6px 10px; font-size: 11px; font-weight: 700; cursor: pointer; }
   </style>
 </head>
 <body>
   <div class="phone-shell" id="app"></div>
 
   <script>
-    const CURRENT_USER_ID = 'u1';
-    const USERS = [
-      { id: 'u1', name: 'Alex Rivera', shortName: 'You', avatar: 'AR', bg: '#1e293b', email: 'alex.rivera@example.com' },
-      { id: 'u2', name: 'Maya Lin', shortName: 'Maya', avatar: 'ML', bg: '#059669', email: 'maya.lin@example.com' },
-      { id: 'u3', name: 'Liam Vance', shortName: 'Liam', avatar: 'LV', bg: '#d97706', email: 'liam.vance@example.com' },
-      { id: 'u4', name: 'Chloe Bennett', shortName: 'Chloe', avatar: 'CB', bg: '#4f46e5', email: 'chloe.b@example.com' },
-      { id: 'u5', name: 'Noah Brooks', shortName: 'Noah', avatar: 'NB', bg: '#e11d48', email: 'noah.brooks@example.com' }
-    ];
+    const TOKEN_KEY = 'sharebuddy_web_token';
+    const USER_KEY = 'sharebuddy_web_user';
+    const URL_KEY = 'sharebuddy_web_worker_url';
 
-    const GROUPS = [
-      { id: 'g1', name: 'Bali Trip 2026', type: 'Travel', emoji: '🌴', grad: 'linear-gradient(135deg,#059669,#0f766e)', members: ['u1','u2','u3','u4'], lastActive: '2 hours ago' },
-      { id: 'g2', name: 'Apartment 4B', type: 'Home', emoji: '🏡', grad: 'linear-gradient(135deg,#1e293b,#0f172a)', members: ['u1','u3','u5'], lastActive: 'Yesterday' },
-      { id: 'g3', name: 'Friday Dinner Club', type: 'Food', emoji: '🍣', grad: 'linear-gradient(135deg,#f59e0b,#ea580c)', members: ['u1','u2','u4','u5'], lastActive: '3 days ago' },
-      { id: 'g4', name: 'Coachella Weekend', type: 'Entertainment', emoji: '🎡', grad: 'linear-gradient(135deg,#4f46e5,#6d28d9)', members: ['u1','u2'], lastActive: 'Nov 12' }
-    ];
+    const CURRENCY_SYMBOLS = { INR: '₹', USD: '$', EUR: '€', GBP: '£', AED: 'AED ' };
 
-    const CATEGORIES = [
-      { id: 'Food', label: 'Food & Drink', icon: '🍽️', bg: '#fffbeb', border: '#fde68a' },
-      { id: 'Travel', label: 'Travel', icon: '✈️', bg: '#f0f9ff', border: '#bae6fd' },
-      { id: 'Home', label: 'Utilities & Home', icon: '⚡', bg: '#ecfdf5', border: '#a7f3d0' },
-      { id: 'Entertainment', label: 'Entertainment', icon: '✨', bg: '#faf5ff', border: '#e9d5ff' },
-      { id: 'Other', label: 'Groceries & Other', icon: '🛍️', bg: '#f1f5f9', border: '#e2e8f0' }
-    ];
+    function fmtCents(cents, currency = 'INR', signed = false) {
+      const sym = CURRENCY_SYMBOLS[currency] || (currency + ' ');
+      const abs = (Math.abs(cents) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      if (!signed) return sym + abs;
+      if (cents > 0) return '+' + sym + abs;
+      if (cents < 0) return '-' + sym + abs;
+      return sym + abs;
+    }
 
-    let expenses = [
-      { id:'e1', groupId:'g1', description:'Uluwatu Cliffside Villa (3 Nights)', amount:960, category:'Travel', paidBy:'u1', dateLabel:'2h ago', monthLabel:'November 2026', isSettlement:false, splits:[{userId:'u1',amount:240},{userId:'u2',amount:240},{userId:'u3',amount:240},{userId:'u4',amount:240}] },
-      { id:'e2', groupId:'g1', description:'Private Airport Transfer & Van', amount:120, category:'Travel', paidBy:'u2', dateLabel:'Yesterday', monthLabel:'November 2026', isSettlement:false, splits:[{userId:'u1',amount:30},{userId:'u2',amount:30},{userId:'u3',amount:30},{userId:'u4',amount:30}] },
-      { id:'e3', groupId:'g2', description:'Fiber Gigabit Internet & Electric', amount:210, category:'Home', paidBy:'u3', dateLabel:'2d ago', monthLabel:'November 2026', isSettlement:false, splits:[{userId:'u1',amount:70},{userId:'u3',amount:70},{userId:'u5',amount:70}] },
-      { id:'e4', groupId:'g2', description:'Whole Foods Weekly Pantry Run', amount:165, category:'Food', paidBy:'u1', dateLabel:'5d ago', monthLabel:'November 2026', isSettlement:false, splits:[{userId:'u1',amount:55},{userId:'u3',amount:55},{userId:'u5',amount:55}] },
-      { id:'e5', groupId:'g3', description:'Omakase Tasting & Sake Carafes', amount:340, category:'Food', paidBy:'u4', dateLabel:'Nov 18', monthLabel:'November 2026', isSettlement:false, splits:[{userId:'u1',amount:85},{userId:'u2',amount:85},{userId:'u4',amount:85},{userId:'u5',amount:85}] },
-      { id:'e6', groupId:'g4', description:'VIP Shuttle Passes', amount:260, category:'Entertainment', paidBy:'u1', dateLabel:'Oct 28', monthLabel:'October 2026', isSettlement:false, splits:[{userId:'u1',amount:130},{userId:'u2',amount:130}] }
-    ];
+    function initials(name) {
+      const parts = String(name || 'U').trim().split(/\s+/).filter(Boolean);
+      if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+      return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
 
     let state = {
-      activeTab: 'home',
-      selectedGroupId: null,
-      groupSubTab: 'expenses',
-      searchQuery: '',
-      activityFilter: 'all',
-      addModalOpen: false,
-      settleModal: null,
+      workerUrl: (localStorage.getItem(URL_KEY) || '').replace(/\/+$/, ''),
+      token: localStorage.getItem(TOKEN_KEY) || '',
+      user: (() => { try { return JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch { return null; } })(),
+      authMode: 'login',
+      authError: '',
+      tab: 'home',
+      groups: [],
+      summary: null,
+      activeGroupId: null,
+      groupDetail: null,
+      groupTab: 'expenses',
+      modal: null,
       toast: null
     };
-
-    const fmt = (n) => '$' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const getUser = (id) => USERS.find(u => u.id === id) || USERS[0];
-    const getGroup = (id) => GROUPS.find(g => g.id === id);
-    const getCat = (id) => CATEGORIES.find(c => c.id === id) || CATEGORIES[4];
 
     function showToast(msg) {
       state.toast = msg;
@@ -361,261 +232,268 @@
       setTimeout(() => { if (state.toast === msg) { state.toast = null; render(); } }, 3000);
     }
 
-    function computeLedger() {
-      const friendBalances = {};
-      USERS.filter(u => u.id !== CURRENT_USER_ID).forEach(u => friendBalances[u.id] = 0);
-      const groupBalances = {};
-      const groupMemberBalances = {};
-      GROUPS.forEach(g => {
-        groupBalances[g.id] = 0;
-        groupMemberBalances[g.id] = {};
-        g.members.filter(m => m !== CURRENT_USER_ID).forEach(m => groupMemberBalances[g.id][m] = 0);
-      });
-
-      expenses.forEach(exp => {
-        if (exp.paidBy === CURRENT_USER_ID) {
-          exp.splits.forEach(s => {
-            if (s.userId !== CURRENT_USER_ID) {
-              friendBalances[s.userId] = (friendBalances[s.userId] || 0) + s.amount;
-              if (exp.groupId) {
-                groupBalances[exp.groupId] += s.amount;
-                groupMemberBalances[exp.groupId][s.userId] = (groupMemberBalances[exp.groupId][s.userId] || 0) + s.amount;
-              }
-            }
-          });
-        } else {
-          const mine = exp.splits.find(s => s.userId === CURRENT_USER_ID);
-          if (mine) {
-            friendBalances[exp.paidBy] = (friendBalances[exp.paidBy] || 0) - mine.amount;
-            if (exp.groupId) {
-              groupBalances[exp.groupId] -= mine.amount;
-              groupMemberBalances[exp.groupId][exp.paidBy] = (groupMemberBalances[exp.groupId][exp.paidBy] || 0) - mine.amount;
-            }
-          }
-        }
-      });
-
-      let owedToYou = 0, youOwe = 0;
-      Object.keys(friendBalances).forEach(k => {
-        friendBalances[k] = Math.round(friendBalances[k] * 100) / 100;
-        if (friendBalances[k] > 0.009) owedToYou += friendBalances[k];
-        if (friendBalances[k] < -0.009) youOwe += Math.abs(friendBalances[k]);
-      });
-      return {
-        friendBalances,
-        groupBalances,
-        groupMemberBalances,
-        owedToYou: Math.round(owedToYou * 100) / 100,
-        youOwe: Math.round(youOwe * 100) / 100,
-        netBalance: Math.round((owedToYou - youOwe) * 100) / 100
-      };
+    async function api(path, opts = {}) {
+      if (!state.workerUrl) throw new Error('Please configure your Cloudflare Backend URL first.');
+      const headers = { 'Content-Type': 'application/json' };
+      if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
+      const res = await fetch(state.workerUrl + path, { ...opts, headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('Request failed (' + res.status + ')'));
+      return data;
     }
 
-    function impactOf(exp) {
-      if (exp.isSettlement) {
-        return exp.paidBy === CURRENT_USER_ID
-          ? { type: 'settled_paid', label: 'You paid', amount: exp.amount }
-          : { type: 'settled_received', label: 'You received', amount: exp.amount };
+    async function loadDashboard() {
+      if (!state.token) return;
+      try {
+        const [gRes, sRes] = await Promise.all([api('/api/groups'), api('/api/summary')]);
+        state.groups = gRes.groups || [];
+        state.summary = sRes;
+        render();
+      } catch (e) {
+        showToast(e.message);
       }
-      if (exp.paidBy === CURRENT_USER_ID) {
-        const lent = exp.splits.filter(s => s.userId !== CURRENT_USER_ID).reduce((a, b) => a + b.amount, 0);
-        return { type: 'lent', label: 'you lent', amount: Math.round(lent * 100) / 100 };
-      }
-      const mine = exp.splits.find(s => s.userId === CURRENT_USER_ID);
-      return mine && mine.amount > 0
-        ? { type: 'borrowed', label: 'you borrowed', amount: mine.amount }
-        : { type: 'none', label: 'not involved', amount: 0 };
     }
 
-    function renderExpenseRow(exp, showGroup = true) {
-      const cat = getCat(exp.category);
-      const payer = getUser(exp.paidBy);
-      const grp = exp.groupId ? getGroup(exp.groupId) : null;
-      const imp = impactOf(exp);
+    async function openGroup(id) {
+      state.activeGroupId = id;
+      state.groupTab = 'expenses';
+      state.groupDetail = null;
+      render();
+      try {
+        state.groupDetail = await api('/api/groups/' + id);
+        render();
+      } catch (e) {
+        showToast(e.message);
+      }
+    }
+
+    function renderAuth() {
+      const reg = state.authMode === 'register';
       return `
-        <div class="list-row" onclick="${grp && showGroup ? `openGroup('${grp.id}')` : ''}">
-          <div class="row-start">
-            <div class="cat-box" style="background:${exp.isSettlement ? '#ecfdf5' : cat.bg}; border:1px solid ${exp.isSettlement ? '#a7f3d0' : cat.border};">
-              ${exp.isSettlement ? '💳' : cat.icon}
-            </div>
-            <div style="min-width:0;">
-              <div style="font-size:14px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${exp.description}</div>
-              <div style="font-size:12px; color:var(--slate-500); margin-top:2px;">
-                ${exp.isSettlement ? exp.dateLabel : `${payer.shortName} paid ${fmt(exp.amount)} • ${exp.dateLabel}`}
-              </div>
-              ${showGroup && grp ? `<span class="group-badge">${grp.emoji} ${grp.name}</span>` : ''}
-            </div>
+        <div class="main-scroll" style="padding:26px 20px;">
+          <div style="background:linear-gradient(135deg,#059669,#0f766e); color:white; padding:24px; border-radius:28px; margin-bottom:20px;">
+            <div style="font-size:28px; margin-bottom:10px;">💳</div>
+            <div style="font-size:26px; font-weight:800;">ShareBuddy</div>
+            <div style="font-size:13px; opacity:0.86; margin-top:4px;">Split expenses effortlessly with Cloudflare sync</div>
           </div>
-          <div style="text-align:right; flex-shrink:0;">
-            ${imp.type === 'lent' ? `<div style="font-size:11px;" class="pos">you lent</div><div style="font-size:14px; font-weight:700;" class="pos">${fmt(imp.amount)}</div>` : ''}
-            ${imp.type === 'borrowed' ? `<div style="font-size:11px;" class="neg">you borrowed</div><div style="font-size:14px; font-weight:700;" class="neg">${fmt(imp.amount)}</div>` : ''}
-            ${(imp.type === 'settled_paid' || imp.type === 'settled_received') ? `<div style="font-size:11px;" class="muted">${imp.label}</div><div style="font-size:14px; font-weight:700;">${fmt(imp.amount)}</div>` : ''}
+
+          <div class="card stack-4">
+            <div class="pill-tabs">
+              <button class="pill-tab ${!reg ? 'active' : ''}" onclick="state.authMode='login'; state.authError=''; render();">Log In</button>
+              <button class="pill-tab ${reg ? 'active' : ''}" onclick="state.authMode='register'; state.authError=''; render();">Sign Up</button>
+            </div>
+            <form onsubmit="submitAuth(event)" class="stack-4">
+              ${reg ? `<input class="field-input" id="authName" required placeholder="Full Name" />` : ''}
+              <input class="field-input" id="authEmail" type="email" required placeholder="Email Address" />
+              <input class="field-input" id="authPass" type="password" required placeholder="Password (min 6 chars)" />
+              ${state.authError ? `<div class="error-box">${esc(state.authError)}</div>` : ''}
+              <button class="btn-emerald" type="submit">${reg ? 'Create Account' : 'Log In'}</button>
+            </form>
+          </div>
+
+          <div style="margin-top:14px;">
+            <button class="btn-outline" onclick="state.modal={type:'workerUrl'}; render();">
+              ☁️ ${state.workerUrl ? 'Server: ' + esc(state.workerUrl.replace('https://','')) : 'Configure Cloudflare Backend URL'}
+            </button>
           </div>
         </div>
       `;
     }
 
-    function renderDashboard(ledger) {
-      const me = getUser(CURRENT_USER_ID);
-      const pos = ledger.netBalance >= 0;
-      return `
-        <div class="pad-page stack-6">
-          <div class="row-between">
-            <div class="row-start">
-              <div class="avatar-sq" style="background:var(--slate-900);">${me.avatar}</div>
-              <div>
-                <div style="font-size:12px; color:var(--slate-500);">Welcome back,</div>
-                <div style="font-size:17px; font-weight:700;">${me.name}</div>
-              </div>
-            </div>
-            <button class="bell-btn" onclick="showToast('All balances are synced & up to date!')">🔔<span class="bell-dot"></span></button>
-          </div>
+    function renderHome() {
+      const s = state.summary || { netCents: 0, totalOwedToYouCents: 0, totalYouOweCents: 0, recentActivity: [], friendBalances: [] };
+      const cur = (state.groups[0] && state.groups[0].currency) || 'INR';
 
-          <div class="card">
-            <div class="row-between" style="align-items:flex-start;">
-              <div>
-                <div class="net-label">Total Net Balance</div>
-                <div class="net-value ${ledger.netBalance === 0 ? '' : (pos ? 'pos' : 'neg')}">
-                  ${ledger.netBalance === 0 ? '$0.00' : `${pos ? '+' : '-'}${fmt(ledger.netBalance)}`}
-                </div>
-                <div style="font-size:12px; color:var(--slate-500); margin-top:4px;">
-                  ${ledger.netBalance === 0 ? 'You are completely settled up!' : (pos ? `Overall, you are owed ${fmt(ledger.netBalance)}` : `Overall, you owe ${fmt(ledger.netBalance)}`)}
+      if (state.tab === 'home') {
+        const pos = s.netCents >= 0;
+        return `
+          <div class="pad-page stack-6">
+            <div class="row-between">
+              <div class="row-start">
+                <div class="avatar-sq" style="background:var(--slate-900);">${esc(initials(state.user.name))}</div>
+                <div>
+                  <div style="font-size:12px; color:var(--slate-500);">Welcome back,</div>
+                  <div style="font-size:17px; font-weight:700;">${esc(state.user.name)}</div>
                 </div>
               </div>
-              <button class="btn-dark" onclick="openSettle()">Settle Up</button>
+              <button class="chip-sm" style="background:white; border:1px solid var(--slate-200);" onclick="loadDashboard()">↻</button>
             </div>
-            <div class="pill-grid">
-              <div class="summary-pill amber">
-                <div class="pill-icon">↗</div>
-                <div>
+
+            <div class="card">
+              <div style="font-size:11px; font-weight:700; letter-spacing:0.08em; color:var(--slate-400);">TOTAL NET BALANCE</div>
+              <div style="font-size:28px; font-weight:800; margin-top:4px;" class="${s.netCents === 0 ? '' : (pos ? 'pos' : 'neg')}">
+                ${s.netCents === 0 ? fmtCents(0, cur) : fmtCents(s.netCents, cur, true)}
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:16px;">
+                <div style="background:var(--amber-50); border:1px solid var(--amber-200); border-radius:16px; padding:12px;">
                   <div style="font-size:10px; font-weight:700; color:var(--amber-700);">YOU OWE</div>
-                  <div style="font-size:15px; font-weight:700; color:var(--amber-700);">${fmt(ledger.youOwe)}</div>
+                  <div style="font-size:15px; font-weight:700; color:var(--amber-700);">${fmtCents(s.totalYouOweCents, cur)}</div>
+                </div>
+                <div style="background:var(--emerald-50); border:1px solid var(--emerald-200); border-radius:16px; padding:12px;">
+                  <div style="font-size:10px; font-weight:700; color:var(--emerald-700);">YOU ARE OWED</div>
+                  <div style="font-size:15px; font-weight:700; color:var(--emerald-700);">${fmtCents(s.totalOwedToYouCents, cur)}</div>
                 </div>
               </div>
-              <div class="summary-pill emerald">
-                <div class="pill-icon">↙</div>
-                <div>
-                  <div style="font-size:10px; font-weight:700; color:var(--emerald-700);">YOU ARE OWED</div>
-                  <div style="font-size:15px; font-weight:700; color:var(--emerald-700);">${fmt(ledger.owedToYou)}</div>
+            </div>
+
+            <div>
+              <div class="row-between" style="margin-bottom:10px;">
+                <strong style="font-size:16px;">Your Groups (${state.groups.length})</strong>
+                <div style="display:flex; gap:6px;">
+                  <button class="chip-sm" style="background:white; border:1px solid var(--slate-200);" onclick="state.modal={type:'joinGroup'}; render();">Join</button>
+                  <button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);" onclick="state.modal={type:'createGroup'}; render();">+ New</button>
                 </div>
+              </div>
+              ${state.groups.length === 0 ? `
+                <div class="card" style="text-align:center;">
+                  <div style="font-weight:700;">No groups yet</div>
+                  <div style="font-size:12px; color:var(--slate-500); margin-top:4px;">Create a group or join using a 6-character invite code.</div>
+                </div>
+              ` : `
+                <div class="h-scroll">
+                  ${state.groups.map(g => `
+                    <button class="group-card" onclick="openGroup('${esc(g.id)}')">
+                      <div style="font-size:14px; font-weight:700;">${esc(g.name)}</div>
+                      <div style="font-size:11px; color:var(--slate-400);">${g.memberCount} members • Code: ${esc(g.inviteCode)}</div>
+                      <div class="${g.myNetCents > 0 ? 'pos' : (g.myNetCents < 0 ? 'neg' : 'muted')}" style="font-size:13px; font-weight:700;">
+                        ${g.myNetCents === 0 ? 'Settled up' : fmtCents(g.myNetCents, g.currency, true)}
+                      </div>
+                    </button>
+                  `).join('')}
+                </div>
+              `}
+            </div>
+
+            <div>
+              <strong style="font-size:16px; display:block; margin-bottom:10px;">Recent Activity</strong>
+              <div class="list-card">
+                ${s.recentActivity.length === 0 ? `<div style="padding:20px; text-align:center; font-size:12px; color:var(--slate-400);">No expenses yet.</div>` : s.recentActivity.slice(0, 8).map(a => `
+                  <div class="list-row" onclick="openGroup('${esc(a.groupId)}')">
+                    <div>
+                      <div style="font-size:14px; font-weight:600;">${esc(a.title)}</div>
+                      <div style="font-size:12px; color:var(--slate-500);">${esc(a.subtitle)} • ${esc(a.groupName)}</div>
+                    </div>
+                    <strong style="font-size:13px;">${fmtCents(a.amountCents, a.currency)}</strong>
+                  </div>
+                `).join('')}
               </div>
             </div>
           </div>
+        `;
+      }
 
-          <div>
-            <div class="row-between" style="margin-bottom:10px;">
-              <strong style="font-size:16px;">Your Groups</strong>
-              <span style="font-size:12px; color:var(--slate-400);">${GROUPS.length} active</span>
-            </div>
-            <div class="h-scroll">
-              ${GROUPS.map(g => {
-                const bal = Math.round((ledger.groupBalances[g.id] || 0) * 100) / 100;
-                return `
-                  <button class="group-card" onclick="openGroup('${g.id}')">
-                    <div class="row-between">
-                      <div class="group-emoji-box" style="background:${g.grad};">${g.emoji}</div>
-                      <div class="avatar-stack">
-                        ${g.members.slice(0,3).map(mid => {
-                          const m = getUser(mid);
-                          return `<div class="avatar-mini" style="background:${m.bg};">${m.avatar}</div>`;
-                        }).join('')}
+      if (state.tab === 'friends') {
+        const friends = s.friendBalances || [];
+        return `
+          <div class="pad-page stack-4">
+            <div style="font-size:20px; font-weight:800;">Friends & Balances</div>
+            <div class="list-card">
+              ${friends.length === 0 ? `<div style="padding:24px; text-align:center; font-size:12px; color:var(--slate-400);">Invite friends to a group to track balances together.</div>` : friends.map(f => `
+                <div class="list-row">
+                  <div class="row-start">
+                    <div class="avatar-sq" style="background:var(--emerald-600);">${esc(initials(f.name))}</div>
+                    <div>
+                      <div style="font-size:14px; font-weight:700;">${esc(f.name)}</div>
+                      <div style="font-size:12px; font-weight:600;" class="${f.netCents > 0 ? 'pos' : (f.netCents < 0 ? 'neg' : 'muted')}">
+                        ${f.netCents === 0 ? 'Settled up' : (f.netCents > 0 ? 'owes you ' + fmtCents(f.netCents, f.currency) : 'you owe ' + fmtCents(f.netCents, f.currency))}
                       </div>
                     </div>
-                    <div>
-                      <div style="font-size:14px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${g.name}</div>
-                      <div style="font-size:11px; color:var(--slate-400); margin-top:2px;">${g.lastActive}</div>
-                    </div>
-                    <div style="border-top:1px solid var(--slate-100); padding-top:8px;">
-                      ${Math.abs(bal) < 0.01 ? `<span style="font-size:12px; font-weight:600; color:var(--slate-400);">✓ Settled up</span>`
-                        : (bal > 0 ? `<div style="font-size:10px; font-weight:700;" class="pos">YOU ARE OWED</div><div style="font-size:14px; font-weight:700;" class="pos">${fmt(bal)}</div>`
-                        : `<div style="font-size:10px; font-weight:700;" class="neg">YOU OWE</div><div style="font-size:14px; font-weight:700;" class="neg">${fmt(bal)}</div>`)}
-                    </div>
-                  </button>
-                `;
-              }).join('')}
+                  </div>
+                </div>
+              `).join('')}
             </div>
           </div>
+        `;
+      }
 
-          <div>
-            <div class="row-between" style="margin-bottom:10px;">
-              <strong style="font-size:16px;">Recent Activity</strong>
-              <button onclick="setTab('activity')" style="border:none; background:none; color:var(--emerald-600); font-size:12px; font-weight:700; cursor:pointer;">See all</button>
-            </div>
+      if (state.tab === 'activity') {
+        return `
+          <div class="pad-page stack-4">
+            <div style="font-size:20px; font-weight:800;">Activity Feed</div>
             <div class="list-card">
-              ${expenses.slice(0, 5).map(e => renderExpenseRow(e, true)).join('')}
+              ${s.recentActivity.length === 0 ? `<div style="padding:24px; text-align:center; font-size:12px; color:var(--slate-400);">No activity yet.</div>` : s.recentActivity.map(a => `
+                <div class="list-row" onclick="openGroup('${esc(a.groupId)}')">
+                  <div>
+                    <div style="font-size:14px; font-weight:600;">${esc(a.title)}</div>
+                    <div style="font-size:12px; color:var(--slate-500);">${esc(a.subtitle)} • ${esc(a.groupName)}</div>
+                  </div>
+                  <strong style="font-size:13px;">${fmtCents(a.amountCents, a.currency)}</strong>
+                </div>
+              `).join('')}
             </div>
           </div>
+        `;
+      }
+
+      return `
+        <div class="pad-page stack-4">
+          <div style="font-size:20px; font-weight:800;">Account</div>
+          <div class="card">
+            <div class="row-start">
+              <div class="avatar-sq" style="background:var(--slate-900);">${esc(initials(state.user.name))}</div>
+              <div>
+                <div style="font-size:16px; font-weight:700;">${esc(state.user.name)}</div>
+                <div style="font-size:12px; color:var(--slate-500);">${esc(state.user.email)}</div>
+              </div>
+            </div>
+          </div>
+          <button class="btn-outline" onclick="state.modal={type:'workerUrl'}; render();">☁️ Server: ${esc(state.workerUrl)}</button>
+          <button class="btn-outline" style="color:var(--rose-700);" onclick="logout()">Log Out</button>
         </div>
       `;
     }
 
-    function renderGroupDetail(ledger) {
-      const grp = getGroup(state.selectedGroupId);
-      const grpExps = expenses.filter(e => e.groupId === grp.id);
-      const net = Math.round((ledger.groupBalances[grp.id] || 0) * 100) / 100;
-      const totalSpend = grpExps.filter(e => !e.isSettlement).reduce((a, b) => a + b.amount, 0);
-
+    function renderGroupDetail() {
+      const d = state.groupDetail;
+      if (!d) return `<div class="pad-page">Loading group...</div>`;
+      const cur = d.group.currency;
       return `
         <div>
-          <div class="group-banner" style="background:${grp.grad};">
-            <div class="row-between" style="margin-bottom:18px;">
-              <button class="glass-btn" onclick="closeGroup()">←</button>
-              <span style="font-size:11px; font-weight:700; background:rgba(255,255,255,0.18); padding:5px 12px; border-radius:999px;">${grp.type.toUpperCase()}</span>
+          <div style="background:linear-gradient(135deg,#059669,#0f766e); color:white; padding:22px 20px; border-bottom-left-radius:28px; border-bottom-right-radius:28px;">
+            <div class="row-between" style="margin-bottom:14px;">
+              <button class="btn-dark" onclick="state.activeGroupId=null; render();">← Back</button>
+              <span style="font-size:12px; font-weight:700;">Code: ${esc(d.group.inviteCode)}</span>
             </div>
-            <div class="row-start">
-              <div style="width:54px; height:54px; border-radius:18px; background:rgba(255,255,255,0.2); display:flex; align-items:center; justify-content:center; font-size:28px;">${grp.emoji}</div>
-              <div>
-                <div style="font-size:20px; font-weight:800;">${grp.name}</div>
-                <div style="font-size:12px; opacity:0.85; margin-top:4px;">${grp.members.length} members</div>
-              </div>
-            </div>
-            <div class="glass-status">
-              <div>
-                <div style="font-size:10px; font-weight:700; opacity:0.8;">YOUR GROUP STATUS</div>
-                <div style="font-size:15px; font-weight:700; margin-top:2px;">
-                  ${Math.abs(net) < 0.01 ? 'You are all settled up!' : (net > 0 ? `You are owed ${fmt(net)}` : `You owe ${fmt(net)}`)}
-                </div>
-              </div>
-              <button onclick="openSettle('${grp.id}')" style="background:white; color:var(--slate-900); border:none; border-radius:12px; padding:9px 14px; font-size:12px; font-weight:700; cursor:pointer;">Settle Up</button>
-            </div>
+            <div style="font-size:20px; font-weight:800;">${esc(d.group.name)}</div>
+            <div style="font-size:12px; opacity:0.85; margin-top:4px;">${d.members.length} members</div>
           </div>
-
           <div class="pad-page stack-4">
-            <div class="pill-tabs">
-              <button class="pill-tab ${state.groupSubTab === 'expenses' ? 'active' : ''}" onclick="setGroupSubTab('expenses')">Expenses (${grpExps.length})</button>
-              <button class="pill-tab ${state.groupSubTab === 'balances' ? 'active' : ''}" onclick="setGroupSubTab('balances')">Balances</button>
+            <div class="pill-tabs three">
+              <button class="pill-tab ${state.groupTab==='expenses'?'active':''}" onclick="state.groupTab='expenses'; render();">Expenses</button>
+              <button class="pill-tab ${state.groupTab==='balances'?'active':''}" onclick="state.groupTab='balances'; render();">Balances</button>
+              <button class="pill-tab ${state.groupTab==='members'?'active':''}" onclick="state.groupTab='members'; render();">Members</button>
             </div>
-
-            ${state.groupSubTab === 'expenses' ? `
-              <div class="card" style="padding:13px 16px; border-radius:16px;">
-                <div class="row-between">
-                  <span style="font-size:12px; color:var(--slate-500);">Total group spending</span>
-                  <strong style="font-size:14px;">${fmt(totalSpend)}</strong>
-                </div>
-              </div>
+            ${state.groupTab === 'expenses' ? `
               <div class="list-card">
-                ${grpExps.map(e => renderExpenseRow(e, false)).join('')}
+                ${d.expenses.length === 0 ? `<div style="padding:24px; text-align:center; font-size:12px; color:var(--slate-400);">No expenses yet. Tap + below to add one.</div>` : d.expenses.map(e => `
+                  <div class="list-row">
+                    <div>
+                      <div style="font-size:14px; font-weight:600;">${esc(e.description)}</div>
+                      <div style="font-size:12px; color:var(--slate-500);">${esc(e.paidByName)} paid ${fmtCents(e.amountCents, cur)}</div>
+                    </div>
+                    <strong>${fmtCents(e.amountCents, cur)}</strong>
+                  </div>
+                `).join('')}
+              </div>
+            ` : state.groupTab === 'balances' ? `
+              <div class="list-card">
+                ${d.simplifiedDebts.length === 0 ? `<div style="padding:20px; text-align:center; font-size:12px;" class="pos">Everyone is settled up!</div>` : d.simplifiedDebts.map(debt => `
+                  <div class="list-row">
+                    <div>
+                      <div style="font-size:13px; font-weight:700;">${esc(debt.fromUserName)} owes ${esc(debt.toUserName)}</div>
+                      <div style="font-size:13px; font-weight:700;" class="neg">${fmtCents(debt.amountCents, cur)}</div>
+                    </div>
+                    <button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);" onclick="settleDebt('${esc(debt.fromUserId)}','${esc(debt.toUserId)}',${debt.amountCents})">Settle</button>
+                  </div>
+                `).join('')}
               </div>
             ` : `
+              <div class="card">
+                <div style="font-weight:700;">Invite Code: ${esc(d.group.inviteCode)}</div>
+                <div style="font-size:12px; color:var(--slate-500); margin-top:4px;">Share this code so friends can join from their own device.</div>
+              </div>
               <div class="list-card">
-                ${grp.members.filter(id => id !== CURRENT_USER_ID).map(mid => {
-                  const m = getUser(mid);
-                  const bal = Math.round((ledger.groupMemberBalances[grp.id][mid] || 0) * 100) / 100;
-                  return `
-                    <div class="list-row">
-                      <div class="row-start">
-                        <div class="avatar-sq" style="background:${m.bg};">${m.avatar}</div>
-                        <div>
-                          <div style="font-size:14px; font-weight:700;">${m.name}</div>
-                          <div style="font-size:12px; color:var(--slate-500);">
-                            ${Math.abs(bal) < 0.01 ? 'Settled up' : (bal > 0 ? `Owes you ${fmt(bal)}` : `You owe ${fmt(bal)}`)}
-                          </div>
-                        </div>
-                      </div>
-                      ${Math.abs(bal) >= 0.01 ? `<button class="chip-sm" style="background:${bal > 0 ? '#ecfdf5' : '#fffbeb'}; color:${bal > 0 ? '#047857' : '#b45309'};" onclick="openSettle('${grp.id}','${m.id}',${Math.abs(bal)})">Settle</button>` : `<span class="pos" style="font-size:12px; font-weight:600;">✓ Settled</span>`}
-                    </div>
-                  `;
-                }).join('')}
+                ${d.members.map(m => `<div class="list-row"><div><strong>${esc(m.name)}</strong><div style="font-size:12px; color:var(--slate-500);">${esc(m.email)}</div></div></div>`).join('')}
               </div>
             `}
           </div>
@@ -623,262 +501,211 @@
       `;
     }
 
-    function renderFriends(ledger) {
-      const friends = USERS.filter(u => u.id !== CURRENT_USER_ID && u.name.toLowerCase().includes(state.searchQuery.toLowerCase()));
-      return `
-        <div class="pad-page stack-4">
-          <div>
-            <div style="font-size:20px; font-weight:800;">Friends & Balances</div>
-            <div style="font-size:12px; color:var(--slate-500); margin-top:2px;">Track individual balances and settle up in one tap</div>
+    function renderModal() {
+      const m = state.modal;
+      if (!m) return '';
+      if (m.type === 'workerUrl') {
+        return `
+          <div class="sheet-backdrop">
+            <div class="sheet">
+              <div class="sheet-head"><strong>Cloudflare Backend URL</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
+              <div class="sheet-body stack-4">
+                <input class="field-input" id="mWorkerUrl" placeholder="https://sharebuddy-api.xxx.workers.dev" value="${esc(state.workerUrl)}" />
+                <button class="btn-emerald" onclick="saveWorkerUrl()">Save URL</button>
+              </div>
+            </div>
           </div>
-          <input class="field-input" style="background:white;" placeholder="Search friends by name..." value="${state.searchQuery}" oninput="state.searchQuery=this.value; render();" />
-          <div class="list-card">
-            ${friends.map(f => {
-              const bal = ledger.friendBalances[f.id] || 0;
-              const settled = Math.abs(bal) < 0.01;
-              return `
-                <div class="list-row">
-                  <div class="row-start">
-                    <div class="avatar-sq" style="background:${f.bg};">${f.avatar}</div>
-                    <div>
-                      <div style="font-size:14px; font-weight:700;">${f.name}</div>
-                      <div style="font-size:12px; font-weight:600;" class="${settled ? 'muted' : (bal > 0 ? 'pos' : 'neg')}">
-                        ${settled ? 'Settled up' : (bal > 0 ? `owes you ${fmt(bal)}` : `you owe ${fmt(bal)}`)}
-                      </div>
-                    </div>
-                  </div>
-                  <div style="display:flex; gap:6px;">
-                    ${settled ? `<span class="chip-sm" style="background:var(--slate-100); color:var(--slate-500);">Even</span>`
-                      : (bal > 0
-                        ? `<button class="chip-sm" style="background:var(--slate-100); color:var(--slate-600);" onclick="showToast('Payment reminder sent to ${f.name}')">Remind</button>
-                           <button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);" onclick="openSettle(null,'${f.id}',${Math.abs(bal)})">Settle</button>`
-                        : `<button class="chip-sm" style="background:var(--amber-600); color:white;" onclick="openSettle(null,'${f.id}',${Math.abs(bal)})">Settle Up</button>`)}
-                  </div>
-                </div>
-              `;
-            }).join('')}
+        `;
+      }
+      if (m.type === 'createGroup') {
+        return `
+          <div class="sheet-backdrop">
+            <div class="sheet">
+              <div class="sheet-head"><strong>Create Group</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
+              <div class="sheet-body stack-4">
+                <input class="field-input" id="mGrpName" placeholder="Group Name" />
+                <select class="field-select" id="mGrpCur">
+                  <option value="INR">INR (₹)</option>
+                  <option value="USD">USD ($)</option>
+                  <option value="EUR">EUR (€)</option>
+                </select>
+                <button class="btn-emerald" onclick="createGroup()">Create Group</button>
+              </div>
+            </div>
           </div>
-        </div>
-      `;
+        `;
+      }
+      if (m.type === 'joinGroup') {
+        return `
+          <div class="sheet-backdrop">
+            <div class="sheet">
+              <div class="sheet-head"><strong>Join Group</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
+              <div class="sheet-body stack-4">
+                <input class="field-input" id="mInvCode" placeholder="Enter 6-character invite code" />
+                <button class="btn-emerald" onclick="joinGroup()">Join</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+      if (m.type === 'addExpense') {
+        const d = state.groupDetail;
+        if (!d) return '';
+        return `
+          <div class="sheet-backdrop">
+            <div class="sheet">
+              <div class="sheet-head"><strong>Add Expense</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
+              <div class="sheet-body stack-4">
+                <input class="field-input" id="mExpDesc" placeholder="What was this expense for?" />
+                <input class="field-input" id="mExpAmt" type="number" step="0.01" placeholder="Amount (${esc(d.group.currency)})" />
+                <select class="field-select" id="mExpPaidBy">
+                  ${d.members.map(mem => `<option value="${esc(mem.id)}" ${mem.id===state.user.id?'selected':''}>Paid by ${esc(mem.name)}</option>`).join('')}
+                </select>
+                <button class="btn-emerald" onclick="saveExpense()">Save Expense (Equal Split)</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+      return '';
     }
 
-    function renderActivity() {
-      const list = expenses.filter(e => {
-        if (state.activityFilter === 'all') return true;
-        return impactOf(e).type === state.activityFilter;
-      });
-      return `
-        <div class="pad-page stack-4">
-          <div>
-            <div style="font-size:20px; font-weight:800;">Activity Feed</div>
-            <div style="font-size:12px; color:var(--slate-500); margin-top:2px;">Complete history of shared bills & settlements</div>
-          </div>
-          <div style="display:flex; gap:8px;">
-            ${[['all','All Activity'],['lent','You Lent'],['borrowed','You Borrowed']].map(([id,lbl]) => `
-              <button class="chip-sm" style="padding:8px 13px; background:${state.activityFilter===id?'var(--slate-900)':'white'}; color:${state.activityFilter===id?'white':'var(--slate-600)'}; border:1px solid var(--slate-200);" onclick="state.activityFilter='${id}'; render();">${lbl}</button>
-            `).join('')}
-          </div>
-          <div class="list-card">${list.map(e => renderExpenseRow(e, true)).join('')}</div>
-        </div>
-      `;
-    }
+    window.submitAuth = async (e) => {
+      e.preventDefault();
+      state.authError = '';
+      const email = document.getElementById('authEmail').value.trim();
+      const password = document.getElementById('authPass').value;
+      const name = document.getElementById('authName') ? document.getElementById('authName').value.trim() : '';
+      try {
+        const path = state.authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+        const data = await api(path, {
+          method: 'POST',
+          body: JSON.stringify(state.authMode === 'register' ? { name, email, password } : { email, password })
+        });
+        state.token = data.token;
+        state.user = data.user;
+        localStorage.setItem(TOKEN_KEY, data.token);
+        localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+        await loadDashboard();
+      } catch (err) {
+        state.authError = err.message;
+        render();
+      }
+    };
 
-    function renderAccount(ledger) {
-      const me = getUser(CURRENT_USER_ID);
-      return `
-        <div class="pad-page stack-4">
-          <div style="font-size:20px; font-weight:800;">Account</div>
-          <div class="card">
-            <div class="row-start">
-              <div class="avatar-sq" style="width:54px; height:54px; font-size:18px; background:var(--slate-900);">${me.avatar}</div>
-              <div>
-                <div style="font-size:16px; font-weight:700;">${me.name}</div>
-                <div style="font-size:12px; color:var(--slate-500);">${me.email}</div>
-                <span style="display:inline-block; margin-top:6px; padding:2px 9px; border-radius:999px; background:var(--emerald-50); color:var(--emerald-700); font-size:10px; font-weight:700;">ShareBuddy Cloud Member</span>
-              </div>
-            </div>
-          </div>
-          <div class="pill-grid" style="margin-top:0;">
-            <div class="card" style="padding:15px;">
-              <div class="net-label">Total Owed to You</div>
-              <div class="pos" style="font-size:18px; font-weight:800; margin-top:4px;">${fmt(ledger.owedToYou)}</div>
-            </div>
-            <div class="card" style="padding:15px;">
-              <div class="net-label">Total You Owe</div>
-              <div class="neg" style="font-size:18px; font-weight:800; margin-top:4px;">${fmt(ledger.youOwe)}</div>
-            </div>
-          </div>
-          <div class="list-card">
-            ${['Cloudflare Backend URL', 'Notification Preferences', 'Privacy & Security', 'Help & Support'].map(item => `
-              <div class="list-row" onclick="showToast('${item} clicked')">
-                <strong style="font-size:13px;">${item}</strong>
-                <span style="color:var(--slate-400);">›</span>
-              </div>
-            `).join('')}
-          </div>
-        </div>
-      `;
-    }
-
-    let draft = { desc:'', amt:'', cat:'Food', gid:'g1', paidBy:'u1', split:'equal' };
-
-    function renderAddModal() {
-      if (!state.addModalOpen) return '';
-      const grp = getGroup(draft.gid) || GROUPS[0];
-      return `
-        <div class="sheet-backdrop">
-          <div class="sheet">
-            <div class="sheet-head">
-              <button class="chip-sm" style="background:var(--slate-100); padding:8px 10px;" onclick="state.addModalOpen=false; render();">✕</button>
-              <strong style="font-size:15px;">Add Expense</strong>
-              <button class="chip-sm" style="background:var(--emerald-600); color:white; padding:8px 14px;" onclick="submitExpense()">Save</button>
-            </div>
-            <div class="sheet-body stack-4">
-              <div class="amount-box">
-                <div class="net-label">Total Amount</div>
-                <div><span style="font-size:30px; font-weight:800; color:var(--slate-400);">$</span><input class="amount-input" type="number" step="0.01" placeholder="0.00" value="${draft.amt}" oninput="draft.amt=this.value" /></div>
-              </div>
-              <div>
-                <div style="font-size:12px; font-weight:700; margin-bottom:5px;">Description</div>
-                <input class="field-input" placeholder="e.g., Sunset Beach Dinner..." value="${draft.desc}" oninput="draft.desc=this.value" />
-              </div>
-              <div class="pill-grid" style="margin-top:0;">
-                <div>
-                  <div style="font-size:12px; font-weight:700; margin-bottom:5px;">Group</div>
-                  <select class="field-select" onchange="draft.gid=this.value; render();">
-                    ${GROUPS.map(g => `<option value="${g.id}" ${g.id===draft.gid?'selected':''}>${g.emoji} ${g.name}</option>`).join('')}
-                  </select>
-                </div>
-                <div>
-                  <div style="font-size:12px; font-weight:700; margin-bottom:5px;">Paid by</div>
-                  <select class="field-select" onchange="draft.paidBy=this.value;">
-                    ${grp.members.map(mid => `<option value="${mid}" ${mid===draft.paidBy?'selected':''}>${getUser(mid).shortName}</option>`).join('')}
-                  </select>
-                </div>
-              </div>
-              <button class="btn-emerald" onclick="submitExpense()">Add Expense (Split Equally)</button>
-            </div>
-          </div>
-        </div>
-      `;
-    }
-
-    function renderSettleModal() {
-      if (!state.settleModal) return '';
-      const m = state.settleModal;
-      const target = getUser(m.targetUserId);
-      return `
-        <div class="sheet-backdrop">
-          <div class="sheet">
-            <div class="sheet-head">
-              <button class="chip-sm" style="background:var(--slate-100); padding:8px 10px;" onclick="state.settleModal=null; render();">✕</button>
-              <strong style="font-size:15px;">Record a Payment</strong>
-              <span style="width:30px;"></span>
-            </div>
-            <div class="sheet-body stack-4">
-              <div class="pill-tabs">
-                <button class="pill-tab ${m.dir==='you_pay'?'active':''}" onclick="state.settleModal.dir='you_pay'; render();">You paid ${target.shortName}</button>
-                <button class="pill-tab ${m.dir==='they_pay'?'active':''}" onclick="state.settleModal.dir='they_pay'; render();">${target.shortName} paid you</button>
-              </div>
-              <div class="amount-box" style="background:var(--emerald-50); border-color:var(--emerald-200);">
-                <div class="net-label" style="color:var(--emerald-700);">Settlement Amount</div>
-                <div><span style="font-size:30px; font-weight:800; color:var(--emerald-600);">$</span><input class="amount-input" style="color:var(--emerald-700);" type="number" step="0.01" value="${m.amount}" oninput="state.settleModal.amount=this.value" /></div>
-              </div>
-              <button class="btn-emerald" onclick="confirmSettle()">Confirm Settlement</button>
-            </div>
-          </div>
-        </div>
-      `;
-    }
-
-    window.setTab = (t) => { state.selectedGroupId = null; state.activeTab = t; render(); };
-    window.openGroup = (id) => { state.selectedGroupId = id; state.groupSubTab = 'expenses'; render(); };
-    window.closeGroup = () => { state.selectedGroupId = null; render(); };
-    window.setGroupSubTab = (t) => { state.groupSubTab = t; render(); };
-    window.openAddModal = () => {
-      draft = { desc:'', amt:'', cat:'Food', gid: state.selectedGroupId || 'g1', paidBy:'u1', split:'equal' };
-      state.addModalOpen = true;
+    window.logout = () => {
+      state.token = ''; state.user = null; state.groups = []; state.summary = null; state.activeGroupId = null;
+      localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(USER_KEY);
       render();
     };
-    window.submitExpense = () => {
-      const amt = parseFloat(draft.amt) || 0;
-      if (!draft.desc.trim() || amt <= 0) return showToast('Enter description and amount > $0');
-      const grp = getGroup(draft.gid);
-      const share = Math.round((amt / grp.members.length) * 100) / 100;
-      expenses.unshift({
-        id: 'e_' + Date.now(),
-        groupId: grp.id,
-        description: draft.desc.trim(),
-        amount: Math.round(amt * 100) / 100,
-        category: draft.cat,
-        paidBy: draft.paidBy,
-        dateLabel: 'Just now',
-        monthLabel: 'November 2026',
-        isSettlement: false,
-        splits: grp.members.map(uid => ({ userId: uid, amount: share }))
-      });
-      state.addModalOpen = false;
-      showToast(`Added "${draft.desc.trim()}" (${fmt(amt)})`);
+
+    window.saveWorkerUrl = () => {
+      state.workerUrl = document.getElementById('mWorkerUrl').value.trim().replace(/\/+$/, '');
+      localStorage.setItem(URL_KEY, state.workerUrl);
+      state.modal = null;
+      showToast('Backend URL saved');
     };
-    window.openSettle = (gid, uid, amt) => {
-      const ledger = computeLedger();
-      const targetId = uid || USERS.find(u => u.id !== CURRENT_USER_ID && Math.abs(ledger.friendBalances[u.id]||0) > 0.01)?.id || 'u2';
-      const bal = ledger.friendBalances[targetId] || 0;
-      state.settleModal = {
-        groupId: gid || 'g1',
-        targetUserId: targetId,
-        dir: bal < 0 ? 'you_pay' : 'they_pay',
-        amount: (amt || Math.abs(bal) || 25).toFixed(2)
-      };
+
+    window.createGroup = async () => {
+      try {
+        await api('/api/groups', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: document.getElementById('mGrpName').value.trim(),
+            currency: document.getElementById('mGrpCur').value
+          })
+        });
+        state.modal = null;
+        await loadDashboard();
+        showToast('Group created!');
+      } catch (e) { showToast(e.message); }
+    };
+
+    window.joinGroup = async () => {
+      try {
+        await api('/api/groups/join', {
+          method: 'POST',
+          body: JSON.stringify({ inviteCode: document.getElementById('mInvCode').value.trim() })
+        });
+        state.modal = null;
+        await loadDashboard();
+        showToast('Joined group!');
+      } catch (e) { showToast(e.message); }
+    };
+
+    window.openAddExpenseFlow = async () => {
+      if (state.groups.length === 0) return showToast('Create or join a group first.');
+      const gid = state.activeGroupId || state.groups[0].id;
+      if (!state.groupDetail || state.groupDetail.group.id !== gid) {
+        state.groupDetail = await api('/api/groups/' + gid);
+      }
+      state.modal = { type: 'addExpense' };
       render();
     };
-    window.confirmSettle = () => {
-      const m = state.settleModal;
-      const amt = parseFloat(m.amount) || 0;
-      if (amt <= 0) return;
-      const payerId = m.dir === 'you_pay' ? CURRENT_USER_ID : m.targetUserId;
-      const receiverId = m.dir === 'you_pay' ? m.targetUserId : CURRENT_USER_ID;
-      expenses.unshift({
-        id: 's_' + Date.now(),
-        groupId: m.groupId,
-        description: `${getUser(payerId).shortName} paid ${getUser(receiverId).shortName}`,
-        amount: Math.round(amt * 100) / 100,
-        category: 'Other',
-        paidBy: payerId,
-        dateLabel: 'Just now',
-        monthLabel: 'November 2026',
-        isSettlement: true,
-        splits: [{ userId: receiverId, amount: Math.round(amt * 100) / 100 }]
-      });
-      state.settleModal = null;
-      showToast(`Settled ${fmt(amt)} with ${getUser(m.targetUserId).shortName}`);
+
+    window.saveExpense = async () => {
+      try {
+        const d = state.groupDetail;
+        const description = document.getElementById('mExpDesc').value.trim();
+        const amountCents = Math.round((parseFloat(document.getElementById('mExpAmt').value) || 0) * 100);
+        const paidBy = document.getElementById('mExpPaidBy').value;
+        const count = d.members.length;
+        const base = Math.floor(amountCents / count);
+        let rem = amountCents % count;
+        const splits = d.members.map(m => {
+          const shareCents = base + (rem > 0 ? 1 : 0);
+          if (rem > 0) rem--;
+          return { userId: m.id, shareCents };
+        });
+        await api('/api/groups/' + d.group.id + '/expenses', {
+          method: 'POST',
+          body: JSON.stringify({
+            description, amountCents, paidBy, splitType: 'equal',
+            category: 'Other', expenseDate: new Date().toISOString().slice(0, 10), splits
+          })
+        });
+        state.modal = null;
+        await openGroup(d.group.id);
+        await loadDashboard();
+        showToast('Expense added!');
+      } catch (e) { showToast(e.message); }
+    };
+
+    window.settleDebt = async (fromUserId, toUserId, amountCents) => {
+      try {
+        await api('/api/groups/' + state.activeGroupId + '/settlements', {
+          method: 'POST',
+          body: JSON.stringify({ fromUserId, toUserId, amountCents, note: 'Settled via web' })
+        });
+        await openGroup(state.activeGroupId);
+        await loadDashboard();
+        showToast('Settlement recorded!');
+      } catch (e) { showToast(e.message); }
     };
 
     function render() {
-      const ledger = computeLedger();
-      let content = '';
-      if (state.selectedGroupId) content = renderGroupDetail(ledger);
-      else if (state.activeTab === 'home') content = renderDashboard(ledger);
-      else if (state.activeTab === 'friends') content = renderFriends(ledger);
-      else if (state.activeTab === 'activity') content = renderActivity();
-      else content = renderAccount(ledger);
-
-      document.getElementById('app').innerHTML = `
-        ${state.toast ? `<div class="toast"><span class="toast-check">✓</span><span>${state.toast}</span></div>` : ''}
-        <div class="main-scroll">${content}</div>
+      const root = document.getElementById('app');
+      if (!state.token || !state.user) {
+        root.innerHTML = `${state.toast ? `<div class="toast">${esc(state.toast)}</div>` : ''}${renderAuth()}${renderModal()}`;
+        return;
+      }
+      const body = state.activeGroupId ? renderGroupDetail() : renderHome();
+      root.innerHTML = `
+        ${state.toast ? `<div class="toast">${esc(state.toast)}</div>` : ''}
+        <div class="main-scroll">${body}</div>
         <div class="bottom-nav">
-          <button class="nav-btn ${!state.selectedGroupId && state.activeTab==='home' ? 'active' : ''}" onclick="setTab('home')"><span>🏠</span><span>Home</span></button>
-          <button class="nav-btn ${!state.selectedGroupId && state.activeTab==='friends' ? 'active' : ''}" onclick="setTab('friends')"><span>👥</span><span>Friends</span></button>
-          <button class="plus-fab" onclick="openAddModal()">+</button>
-          <button class="nav-btn ${!state.selectedGroupId && state.activeTab==='activity' ? 'active' : ''}" onclick="setTab('activity')"><span>📈</span><span>Activity</span></button>
-          <button class="nav-btn ${!state.selectedGroupId && state.activeTab==='account' ? 'active' : ''}" onclick="setTab('account')"><span>👤</span><span>Account</span></button>
+          <button class="nav-btn ${!state.activeGroupId && state.tab==='home'?'active':''}" onclick="state.activeGroupId=null; state.tab='home'; render();"><span>🏠</span><span>Home</span></button>
+          <button class="nav-btn ${!state.activeGroupId && state.tab==='friends'?'active':''}" onclick="state.activeGroupId=null; state.tab='friends'; render();"><span>👥</span><span>Friends</span></button>
+          <button class="plus-fab" onclick="openAddExpenseFlow()">+</button>
+          <button class="nav-btn ${!state.activeGroupId && state.tab==='activity'?'active':''}" onclick="state.activeGroupId=null; state.tab='activity'; render();"><span>📈</span><span>Activity</span></button>
+          <button class="nav-btn ${!state.activeGroupId && state.tab==='account'?'active':''}" onclick="state.activeGroupId=null; state.tab='account'; render();"><span>👤</span><span>Account</span></button>
         </div>
-        ${renderAddModal()}
-        ${renderSettleModal()}
+        ${renderModal()}
       `;
     }
 
     render();
+    if (state.token) loadDashboard();
   </script>
 </body>
 </html>

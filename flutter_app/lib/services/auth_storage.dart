@@ -7,9 +7,9 @@ class AuthStorage {
   static const _userKey = 'sharebuddy_user_json';
   static const _baseUrlKey = 'sharebuddy_worker_url';
 
-  /// Default Cloudflare Worker URL. Users can override this directly in the app
-  /// on the Login screen or Settings tab without rebuilding the APK.
-  static const String defaultWorkerUrl = 'https://sharebuddy-api.your-subdomain.workers.dev';
+  /// Default Cloudflare Worker URL. Leave empty to prompt configuration in-app,
+  /// or set your deployed `https://sharebuddy-api.<subdomain>.workers.dev` URL.
+  static const String defaultWorkerUrl = '';
 
   Future<String> getBaseUrl() async {
     final prefs = await SharedPreferences.getInstance();

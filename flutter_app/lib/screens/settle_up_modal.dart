@@ -87,8 +87,10 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
     _selectedUserId = defaultTarget.userId;
     _youPay = defaultTarget.netCents < 0;
     final initialCents = widget.suggestedCents ??
-        (defaultTarget.netCents.abs() > 0 ? defaultTarget.netCents.abs() : 2500);
-    _amountCtrl = TextEditingController(text: (initialCents / 100.0).toStringAsFixed(2));
+        (defaultTarget.netCents.abs() > 0 ? defaultTarget.netCents.abs() : 0);
+    _amountCtrl = TextEditingController(
+      text: initialCents > 0 ? (initialCents / 100.0).toStringAsFixed(2) : '',
+    );
   }
 
   @override
@@ -330,6 +332,7 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                                   color: AppPalette.emerald700,
                                 ),
                                 decoration: const InputDecoration(
+                                  hintText: '0.00',
                                   border: InputBorder.none,
                                   isDense: true,
                                   contentPadding: EdgeInsets.zero,
