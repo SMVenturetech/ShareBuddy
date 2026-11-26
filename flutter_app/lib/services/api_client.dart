@@ -1,0 +1,195 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import '../models/models.dart';
+import 'auth_storage.dart';
+
+class ApiException implements Exception {
+  final String message;
+  final int statusCode;
+
+  ApiException(this.message, [this.statusCode = 0]);
+
+  @override
+  String toString() => message;
+}
+
+class ApiClient {
+  final AuthStorage storage;
+
+  ApiClient(this.storage);
+
+  Future<Map<String, String>> _headers({bool authenticated = true}) async {
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+    };
+    if (authenticated) {
+      final token = await storage.getToken();
+      if (token != null && token.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $token';
+      }
+    }
+    return headers;
+  }
+
+  Future<Map<String, dynamic>> _request(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+    bool authenticated = true,
+  }) async {
+    final baseUrl = await storage.getBaseUrl();
+    final uri = Uri.parse('$baseUrl$path');
+    final headers = await _headers(authenticated: authenticated);
+
+    late http.Response response;
+    try {
+      switch (method) {
+        case 'GET':
+          response = await http.get(uri, headers: headers).timeout(const Duration(seconds: 15));
+          break;
+        case 'POST':
+          response = await http
+              .post(uri, headers: headers, body: jsonEncode(body ?? {}))
+              .timeout(const Duration(seconds: 15));
+          break;
+        case 'DELETE':
+          response = await http.delete(uri, headers: headers).timeout(const Duration(seconds: 15));
+          break;
+        default:
+          throw ApiException('Unsupported HTTP method: $method');
+      }
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      throw ApiException('Network error: Unable to reach Cloudflare backend ($e)');
+    }
+
+    Map<String, dynamic> decoded = {};
+    if (response.body.isNotEmpty) {
+      try {
+        decoded = jsonDecode(response.body) as Map<String, dynamic>;
+      } catch (_) {
+        throw ApiException('Unexpected server response (${response.statusCode})', response.statusCode);
+      }
+    }
+
+    if (response.statusCode >= 400) {
+      final msg = (decoded['error'] as String?) ?? 'Request failed (${response.statusCode})';
+      throw ApiException(msg, response.statusCode);
+    }
+
+    return decoded;
+  }
+
+  Future<void> testConnection() async {
+    await _request('GET', '/api/health', authenticated: false);
+  }
+
+  Future<({String token, AppUser user})> register({
+    required String name,
+    required String email,
+    required String password,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/api/auth/register',
+      authenticated: false,
+      body: {'name': name, 'email': email, 'password': password},
+    );
+    return (
+      token: data['token'] as String,
+      user: AppUser.fromJson(data['user'] as Map<String, dynamic>),
+    );
+  }
+
+  Future<({String token, AppUser user})> login({
+    required String email,
+    required String password,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/api/auth/login',
+      authenticated: false,
+      body: {'email': email, 'password': password},
+    );
+    return (
+      token: data['token'] as String,
+      user: AppUser.fromJson(data['user'] as Map<String, dynamic>),
+    );
+  }
+
+  Future<AppUser> fetchMe() async {
+    final data = await _request('GET', '/api/auth/me');
+    return AppUser.fromJson(data['user'] as Map<String, dynamic>);
+  }
+
+  Future<OverallSummary> fetchSummary() async {
+    final data = await _request('GET', '/api/summary');
+    return OverallSummary.fromJson(data);
+  }
+
+  Future<List<GroupSummary>> fetchGroups() async {
+    final data = await _request('GET', '/api/groups');
+    final raw = data['groups'] as List<dynamic>? ?? [];
+    return raw.map((e) => GroupSummary.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<GroupSummary> createGroup({required String name, required String currency}) async {
+    final data = await _request('POST', '/api/groups', body: {'name': name, 'currency': currency});
+    return GroupSummary.fromJson(data['group'] as Map<String, dynamic>);
+  }
+
+  Future<void> joinGroupByCode(String inviteCode) async {
+    await _request('POST', '/api/groups/join', body: {'inviteCode': inviteCode});
+  }
+
+  Future<GroupDetail> fetchGroupDetail(String groupId) async {
+    final data = await _request('GET', '/api/groups/$groupId');
+    return GroupDetail.fromJson(data);
+  }
+
+  Future<void> addMemberByEmail({required String groupId, required String email}) async {
+    await _request('POST', '/api/groups/$groupId/members', body: {'email': email});
+  }
+
+  Future<void> createExpense({
+    required String groupId,
+    required String description,
+    required int amountCents,
+    required String paidBy,
+    required String splitType,
+    required String category,
+    required String expenseDate,
+    required List<Map<String, dynamic>> splits,
+  }) async {
+    await _request('POST', '/api/groups/$groupId/expenses', body: {
+      'description': description,
+      'amountCents': amountCents,
+      'paidBy': paidBy,
+      'splitType': splitType,
+      'category': category,
+      'expenseDate': expenseDate,
+      'splits': splits,
+    });
+  }
+
+  Future<void> deleteExpense({required String groupId, required String expenseId}) async {
+    await _request('DELETE', '/api/groups/$groupId/expenses/$expenseId');
+  }
+
+  Future<void> createSettlement({
+    required String groupId,
+    required String fromUserId,
+    required String toUserId,
+    required int amountCents,
+    String note = '',
+  }) async {
+    await _request('POST', '/api/groups/$groupId/settlements', body: {
+      'fromUserId': fromUserId,
+      'toUserId': toUserId,
+      'amountCents': amountCents,
+      'note': note,
+    });
+  }
+}

@@ -1,0 +1,73 @@
+export interface Env {
+  DB: D1Database;
+  JWT_SECRET: string;
+}
+
+export interface UserRow {
+  id: string;
+  name: string;
+  email: string;
+  password_hash: string;
+  created_at: string;
+}
+
+export interface PublicUser {
+  id: string;
+  name: string;
+  email: string;
+}
+
+export interface GroupRow {
+  id: string;
+  name: string;
+  currency: string;
+  invite_code: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface ExpenseRow {
+  id: string;
+  group_id: string;
+  description: string;
+  amount_cents: number;
+  paid_by: string;
+  split_type: 'equal' | 'exact' | 'percentage';
+  category: string;
+  created_by: string;
+  expense_date: string;
+  created_at: string;
+}
+
+export interface ExpenseSplitRow {
+  id: string;
+  expense_id: string;
+  user_id: string;
+  share_cents: number;
+}
+
+export interface SettlementRow {
+  id: string;
+  group_id: string;
+  from_user_id: string;
+  to_user_id: string;
+  amount_cents: number;
+  note: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface SimplifiedDebt {
+  fromUserId: string;
+  fromUserName: string;
+  toUserId: string;
+  toUserName: string;
+  amountCents: number;
+}
+
+export interface MemberBalance {
+  userId: string;
+  name: string;
+  email: string;
+  netCents: number;
+}

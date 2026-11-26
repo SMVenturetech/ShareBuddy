@@ -1,0 +1,51 @@
+name: Build ShareBuddy APK
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'flutter_app/**'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Java JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Set up Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.x'
+          channel: 'stable'
+          cache: true
+
+      - name: Prepare Android Scaffold and Dependencies
+        working-directory: ./flutter_app
+        run: |
+          cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml.bak || true
+          flutter create . --platforms=android --org com.smventure
+          cp /tmp/AndroidManifest.xml.bak android/app/src/main/AndroidManifest.xml || true
+          flutter pub get
+
+      - name: Run Unit Tests
+        working-directory: ./flutter_app
+        run: flutter test
+
+      - name: Build Android APK
+        working-directory: ./flutter_app
+        run: flutter build apk --release
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShareBuddy-release-apk
+          path: flutter_app/build/app/outputs/flutter-apk/app-release.apk

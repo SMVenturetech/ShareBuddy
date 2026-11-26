@@ -1,0 +1,133 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../models/models.dart';
+import '../services/api_client.dart';
+import '../services/auth_storage.dart';
+
+final authStorageProvider = Provider<AuthStorage>((ref) => AuthStorage());
+
+final apiClientProvider = Provider<ApiClient>((ref) {
+  return ApiClient(ref.watch(authStorageProvider));
+});
+
+class AuthState {
+  final bool initializing;
+  final bool busy;
+  final AppUser? user;
+  final String? error;
+
+  const AuthState({
+    this.initializing = true,
+    this.busy = false,
+    this.user,
+    this.error,
+  });
+
+  AuthState copyWith({
+    bool? initializing,
+    bool? busy,
+    AppUser? user,
+    bool clearUser = false,
+    String? error,
+    bool clearError = false,
+  }) {
+    return AuthState(
+      initializing: initializing ?? this.initializing,
+      busy: busy ?? this.busy,
+      user: clearUser ? null : (user ?? this.user),
+      error: clearError ? null : (error ?? this.error),
+    );
+  }
+}
+
+class AuthNotifier extends StateNotifier<AuthState> {
+  final AuthStorage _storage;
+  final ApiClient _api;
+
+  AuthNotifier(this._storage, this._api) : super(const AuthState()) {
+    _restoreSession();
+  }
+
+  Future<void> _restoreSession() async {
+    final token = await _storage.getToken();
+    final cachedUser = await _storage.getUser();
+    if (token == null || token.isEmpty || cachedUser == null) {
+      state = state.copyWith(initializing: false, clearUser: true);
+      return;
+    }
+
+    state = state.copyWith(initializing: false, user: cachedUser);
+
+    // Refresh user silently; only log out on explicit 401
+    try {
+      final freshUser = await _api.fetchMe();
+      await _storage.saveSession(token: token, user: freshUser);
+      state = state.copyWith(user: freshUser);
+    } on ApiException catch (e) {
+      if (e.statusCode == 401) {
+        await _storage.clearSession();
+        state = state.copyWith(clearUser: true);
+      }
+    } catch (_) {
+      // Keep cached session if offline
+    }
+  }
+
+  Future<bool> login(String email, String password) async {
+    state = state.copyWith(busy: true, clearError: true);
+    try {
+      final res = await _api.login(email: email, password: password);
+      await _storage.saveSession(token: res.token, user: res.user);
+      state = state.copyWith(busy: false, user: res.user);
+      return true;
+    } catch (e) {
+      state = state.copyWith(busy: false, error: e.toString());
+      return false;
+    }
+  }
+
+  Future<bool> register(String name, String email, String password) async {
+    state = state.copyWith(busy: true, clearError: true);
+    try {
+      final res = await _api.register(name: name, email: email, password: password);
+      await _storage.saveSession(token: res.token, user: res.user);
+      state = state.copyWith(busy: false, user: res.user);
+      return true;
+    } catch (e) {
+      state = state.copyWith(busy: false, error: e.toString());
+      return false;
+    }
+  }
+
+  Future<void> logout() async {
+    await _storage.clearSession();
+    state = const AuthState(initializing: false);
+  }
+
+  void clearError() {
+    state = state.copyWith(clearError: true);
+  }
+}
+
+final authProvider = StateNotifierProvider<AuthNotifier, AuthState>((ref) {
+  return AuthNotifier(ref.watch(authStorageProvider), ref.watch(apiClientProvider));
+});
+
+final workerUrlProvider = FutureProvider<String>((ref) async {
+  return ref.watch(authStorageProvider).getBaseUrl();
+});
+
+final groupsProvider = FutureProvider<List<GroupSummary>>((ref) async {
+  final user = ref.watch(authProvider).user;
+  if (user == null) return [];
+  return ref.watch(apiClientProvider).fetchGroups();
+});
+
+final summaryProvider = FutureProvider<OverallSummary?>((ref) async {
+  final user = ref.watch(authProvider).user;
+  if (user == null) return null;
+  return ref.watch(apiClientProvider).fetchSummary();
+});
+
+final groupDetailProvider = FutureProvider.family<GroupDetail, String>((ref, groupId) async {
+  return ref.watch(apiClientProvider).fetchGroupDetail(groupId);
+});

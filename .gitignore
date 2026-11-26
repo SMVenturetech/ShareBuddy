@@ -1,0 +1,28 @@
+# Flutter & Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+build/
+
+# Android
+.gradle/
+local.properties
+**/android/**/gradle-app.setting
+**/android/**/captures/
+**/android/**/gradle/wrapper/gradle-wrapper.jar
+**/android/.gradle
+**/android/app/build/
+
+# Cloudflare / Node
+node_modules/
+.wrangler/
+.dev.vars
+
+# IDE & OS
+.idea/
+.vscode/
+*.swp
+*.lock
+.DS_Store
+Thumbs.db

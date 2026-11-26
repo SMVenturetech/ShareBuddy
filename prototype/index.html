@@ -1,0 +1,1544 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShareBuddy — Interactive Mobile Web Preview</title>
+  <style>
+    :root {
+      --primary: #1cc29f;
+      --primary-dark: #0e8f74;
+      --bg: #f6f8fa;
+      --surface: #ffffff;
+      --text: #182026;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --green: #15803d;
+      --orange: #c2410c;
+      --danger: #dc2626;
+      --shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
+    }
+
+    * {
+      box-sizing: border-box;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at top left, #d9f7ef 0%, #eef2f6 55%, #e2e8f0 100%);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .top-banner {
+      max-width: 430px;
+      width: 100%;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: #334155;
+      background: rgba(255, 255, 255, 0.85);
+      backdrop-filter: blur(8px);
+      padding: 8px 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.9);
+    }
+
+    .top-banner select, .top-banner button {
+      font-size: 12px;
+      padding: 4px 8px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: white;
+      cursor: pointer;
+    }
+
+    .phone-frame {
+      width: 100%;
+      max-width: 420px;
+      height: 790px;
+      max-height: calc(100vh - 80px);
+      background: var(--bg);
+      border-radius: 32px;
+      border: 8px solid #1e293b;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    .app-bar {
+      background: var(--surface);
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      min-height: 58px;
+      z-index: 2;
+    }
+
+    .app-bar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .app-bar-title {
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.2px;
+    }
+
+    .icon-btn {
+      background: transparent;
+      border: none;
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 18px;
+      color: #334155;
+    }
+
+    .icon-btn:hover {
+      background: #f1f5f9;
+    }
+
+    .screen-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+      padding-bottom: 84px;
+    }
+
+    .hero-card {
+      background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+      color: white;
+      border-radius: 18px;
+      padding: 18px;
+      margin-bottom: 16px;
+      box-shadow: 0 8px 20px rgba(14, 143, 116, 0.22);
+    }
+
+    .summary-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .summary-label {
+      font-size: 12px;
+      opacity: 0.85;
+      margin-bottom: 4px;
+    }
+
+    .summary-val {
+      font-size: 20px;
+      font-weight: 700;
+    }
+
+    .card {
+      background: var(--surface);
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      padding: 14px;
+      margin-bottom: 10px;
+    }
+
+    .card.clickable {
+      cursor: pointer;
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+    }
+
+    .card.clickable:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+    }
+
+    .row-between {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .row-start {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .avatar {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      background: rgba(28, 194, 159, 0.16);
+      color: var(--primary-dark);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 16px;
+      flex-shrink: 0;
+    }
+
+    .title {
+      font-weight: 600;
+      font-size: 15px;
+      margin-bottom: 2px;
+    }
+
+    .subtitle {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .amount-col {
+      text-align: right;
+      flex-shrink: 0;
+    }
+
+    .amount-tag {
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    .amount-num {
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .pos { color: var(--green); }
+    .neg { color: var(--orange); }
+    .muted { color: var(--muted); }
+
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .tab-btn {
+      border: none;
+      background: transparent;
+      padding: 12px 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+    }
+
+    .tab-btn.active {
+      color: var(--primary-dark);
+      border-bottom-color: var(--primary-dark);
+    }
+
+    .bottom-nav {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      padding: 6px 0 8px;
+      z-index: 2;
+    }
+
+    .nav-item {
+      border: none;
+      background: transparent;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+      padding: 4px;
+    }
+
+    .nav-item.active {
+      color: var(--primary-dark);
+    }
+
+    .nav-pill {
+      padding: 3px 14px;
+      border-radius: 999px;
+      font-size: 16px;
+    }
+
+    .nav-item.active .nav-pill {
+      background: rgba(28, 194, 159, 0.18);
+    }
+
+    .fab {
+      position: absolute;
+      right: 16px;
+      bottom: 74px;
+      background: var(--primary-dark);
+      color: white;
+      border: none;
+      border-radius: 16px;
+      padding: 13px 18px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 6px 18px rgba(14, 143, 116, 0.35);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      z-index: 3;
+    }
+
+    .fab.no-nav {
+      bottom: 18px;
+    }
+
+    .btn {
+      border: none;
+      border-radius: 10px;
+      padding: 11px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .btn-primary {
+      background: var(--primary-dark);
+      color: white;
+    }
+
+    .btn-tonal {
+      background: rgba(28, 194, 159, 0.16);
+      color: var(--primary-dark);
+      padding: 8px 12px;
+      font-size: 12px;
+    }
+
+    .btn-outline {
+      background: white;
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+
+    .btn-danger-outline {
+      background: white;
+      border: 1px solid #fecaca;
+      color: var(--danger);
+    }
+
+    .field {
+      margin-bottom: 12px;
+    }
+
+    .field label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: #475569;
+      margin-bottom: 5px;
+    }
+
+    .field input, .field select {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
+      font-size: 14px;
+      background: white;
+    }
+
+    .segmented {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      overflow: hidden;
+      margin-bottom: 12px;
+      background: white;
+    }
+
+    .segmented.two {
+      grid-template-columns: repeat(2, 1fr);
+    }
+
+    .segmented button {
+      border: none;
+      background: transparent;
+      padding: 9px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #475569;
+    }
+
+    .segmented button.active {
+      background: rgba(28, 194, 159, 0.2);
+      color: var(--primary-dark);
+    }
+
+    .section-title {
+      font-size: 14px;
+      font-weight: 700;
+      margin: 14px 0 8px;
+      color: #334155;
+    }
+
+    .error-box {
+      background: #fef2f2;
+      color: #b91c1c;
+      border: 1px solid #fecaca;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 12px;
+      margin-bottom: 12px;
+    }
+
+    .modal-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      z-index: 20;
+    }
+
+    .modal-card {
+      background: white;
+      border-radius: 18px;
+      width: 100%;
+      max-width: 360px;
+      padding: 18px;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.2);
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .toast {
+      position: absolute;
+      bottom: 84px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #1e293b;
+      color: white;
+      padding: 9px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      z-index: 30;
+      white-space: nowrap;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+    }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 4px;
+      border-bottom: 1px solid #f1f5f9;
+    }
+  </style>
+</head>
+<body>
+  <div class="top-banner">
+    <span><strong>Preview Mode:</strong> Interactive Browser Prototype</span>
+    <div style="display:flex; gap:6px; align-items:center;">
+      <select id="demoUserSelect" title="Switch demo user to see multi-user balances" style="display:none;"></select>
+      <button id="resetDemoBtn" title="Reset sample data">Reset Demo</button>
+    </div>
+  </div>
+
+  <div class="phone-frame" id="app"></div>
+
+  <script>
+    const STORAGE_KEY = 'sharebuddy_web_preview_v1';
+
+    const CURRENCY_SYMBOLS = {
+      INR: '₹',
+      USD: '$',
+      EUR: '€',
+      GBP: '£',
+      AED: 'AED '
+    };
+
+    function formatCents(cents, currency = 'INR', signed = false) {
+      const sym = CURRENCY_SYMBOLS[currency] || (currency + ' ');
+      const abs = (Math.abs(cents) / 100).toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      });
+      if (!signed) return `${sym}${abs}`;
+      if (cents > 0) return `+${sym}${abs}`;
+      if (cents < 0) return `-${sym}${abs}`;
+      return `${sym}${abs}`;
+    }
+
+    function createInitialDemoData() {
+      const u1 = { id: 'u1', name: 'Alex (You)', email: 'alex@example.com' };
+      const u2 = { id: 'u2', name: 'Priya', email: 'priya@example.com' };
+      const u3 = { id: 'u3', name: 'Rohan', email: 'rohan@example.com' };
+
+      return {
+        mode: 'demo',
+        workerUrl: 'https://sharebuddy-api.your-subdomain.workers.dev',
+        currentUserId: 'u1',
+        users: [u1, u2, u3],
+        groups: [
+          {
+            id: 'g1',
+            name: 'Goa Trip 🌴',
+            currency: 'INR',
+            inviteCode: 'GOA72K',
+            memberIds: ['u1', 'u2', 'u3']
+          },
+          {
+            id: 'g2',
+            name: 'Flat 402 🏠',
+            currency: 'INR',
+            inviteCode: 'FLT402',
+            memberIds: ['u1', 'u2']
+          }
+        ],
+        expenses: [
+          {
+            id: 'e1',
+            groupId: 'g1',
+            description: 'Beach Shack Dinner',
+            amountCents: 360000,
+            paidBy: 'u1',
+            splitType: 'equal',
+            category: 'food',
+            expenseDate: '2026-11-24',
+            splits: [
+              { userId: 'u1', shareCents: 120000 },
+              { userId: 'u2', shareCents: 120000 },
+              { userId: 'u3', shareCents: 120000 }
+            ]
+          },
+          {
+            id: 'e2',
+            groupId: 'g1',
+            description: 'Scooter Rental',
+            amountCents: 150000,
+            paidBy: 'u2',
+            splitType: 'equal',
+            category: 'travel',
+            expenseDate: '2026-11-25',
+            splits: [
+              { userId: 'u1', shareCents: 50000 },
+              { userId: 'u2', shareCents: 50000 },
+              { userId: 'u3', shareCents: 50000 }
+            ]
+          },
+          {
+            id: 'e3',
+            groupId: 'g2',
+            description: 'Wi-Fi & Electricity Bill',
+            amountCents: 240000,
+            paidBy: 'u2',
+            splitType: 'equal',
+            category: 'utilities',
+            expenseDate: '2026-11-22',
+            splits: [
+              { userId: 'u1', shareCents: 120000 },
+              { userId: 'u2', shareCents: 120000 }
+            ]
+          }
+        ],
+        settlements: []
+      };
+    }
+
+    function loadStore() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return createInitialDemoData();
+        return JSON.parse(raw);
+      } catch {
+        return createInitialDemoData();
+      }
+    }
+
+    function saveStore() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    }
+
+    let store = loadStore();
+
+    // UI Navigation State
+    let ui = {
+      loggedIn: true,
+      authTab: 'login', // 'login' | 'register'
+      homeTab: 'groups', // 'groups' | 'activity' | 'account'
+      activeGroupId: null,
+      groupTab: 'expenses', // 'expenses' | 'balances' | 'members'
+      showAddExpense: false,
+      modal: null, // { type, ... }
+      toast: null
+    };
+
+    function showToast(msg) {
+      ui.toast = msg;
+      render();
+      setTimeout(() => {
+        if (ui.toast === msg) {
+          ui.toast = null;
+          render();
+        }
+      }, 2400);
+    }
+
+    function getUser(id) {
+      return store.users.find(u => u.id === id) || { id, name: 'Unknown', email: '' };
+    }
+
+    function computeGroupBalances(group) {
+      const net = {};
+      for (const uid of group.memberIds) net[uid] = 0;
+
+      const expenses = store.expenses.filter(e => e.groupId === group.id);
+      const settlements = store.settlements.filter(s => s.groupId === group.id);
+
+      for (const e of expenses) {
+        net[e.paidBy] = (net[e.paidBy] || 0) + e.amountCents;
+        for (const sp of e.splits) {
+          net[sp.userId] = (net[sp.userId] || 0) - sp.shareCents;
+        }
+      }
+      for (const s of settlements) {
+        net[s.fromUserId] = (net[s.fromUserId] || 0) + s.amountCents;
+        net[s.toUserId] = (net[s.toUserId] || 0) - s.amountCents;
+      }
+
+      return group.memberIds.map(uid => {
+        const u = getUser(uid);
+        return { userId: uid, name: u.name, email: u.email, netCents: net[uid] || 0 };
+      });
+    }
+
+    function simplifyDebts(balances) {
+      const creditors = balances
+        .filter(b => b.netCents > 0)
+        .map(b => ({ ...b }))
+        .sort((a, b) => b.netCents - a.netCents);
+      const debtors = balances
+        .filter(b => b.netCents < 0)
+        .map(b => ({ ...b, oweCents: -b.netCents }))
+        .sort((a, b) => b.oweCents - a.oweCents);
+
+      const debts = [];
+      let i = 0, j = 0;
+      while (i < debtors.length && j < creditors.length) {
+        const d = debtors[i], c = creditors[j];
+        const amt = Math.min(d.oweCents, c.netCents);
+        if (amt > 0) {
+          debts.push({
+            fromUserId: d.userId,
+            fromUserName: d.name,
+            toUserId: c.userId,
+            toUserName: c.name,
+            amountCents: amt
+          });
+        }
+        d.oweCents -= amt;
+        c.netCents -= amt;
+        if (d.oweCents === 0) i++;
+        if (c.netCents === 0) j++;
+      }
+      return debts;
+    }
+
+    function calculateEqualSplits(totalCents, userIds) {
+      const base = Math.floor(totalCents / userIds.length);
+      let rem = totalCents % userIds.length;
+      const map = {};
+      for (const id of userIds) {
+        map[id] = base + (rem > 0 ? 1 : 0);
+        if (rem > 0) rem--;
+      }
+      return map;
+    }
+
+    function esc(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function updateDemoUserDropdown() {
+      const sel = document.getElementById('demoUserSelect');
+      if (!ui.loggedIn) {
+        sel.style.display = 'none';
+        return;
+      }
+      sel.style.display = 'inline-block';
+      sel.innerHTML = store.users
+        .map(u => `<option value="${esc(u.id)}" ${u.id === store.currentUserId ? 'selected' : ''}>View as: ${esc(u.name)}</option>`)
+        .join('');
+    }
+
+    document.getElementById('demoUserSelect').addEventListener('change', (e) => {
+      store.currentUserId = e.target.value;
+      saveStore();
+      render();
+    });
+
+    document.getElementById('resetDemoBtn').addEventListener('click', () => {
+      store = createInitialDemoData();
+      saveStore();
+      ui = {
+        loggedIn: true,
+        authTab: 'login',
+        homeTab: 'groups',
+        activeGroupId: null,
+        groupTab: 'expenses',
+        showAddExpense: false,
+        modal: null,
+        toast: 'Sample data reset!'
+      };
+      render();
+    });
+
+    function renderLogin() {
+      const isReg = ui.authTab === 'register';
+      return `
+        <div class="screen-body" style="padding-top:26px;">
+          <div class="hero-card">
+            <div style="font-size:32px; margin-bottom:8px;">💳</div>
+            <div style="font-size:24px; font-weight:800;">ShareBuddy</div>
+            <div style="font-size:13px; opacity:0.88; margin-top:4px;">
+              Multi-user expense splitting powered by Cloudflare Workers & D1
+            </div>
+          </div>
+
+          <div class="segmented two">
+            <button class="${!isReg ? 'active' : ''}" onclick="setAuthTab('login')">Log In</button>
+            <button class="${isReg ? 'active' : ''}" onclick="setAuthTab('register')">Sign Up</button>
+          </div>
+
+          <form onsubmit="handleAuthSubmit(event)">
+            ${isReg ? `
+              <div class="field">
+                <label>Full Name</label>
+                <input id="authName" required placeholder="Alex" value="Alex" />
+              </div>` : ''}
+            <div class="field">
+              <label>Email Address</label>
+              <input id="authEmail" type="email" required value="alex@example.com" />
+            </div>
+            <div class="field">
+              <label>Password</label>
+              <input id="authPass" type="password" required value="123456" />
+            </div>
+            <button class="btn btn-primary" style="width:100%; margin-top:6px;" type="submit">
+              ${isReg ? 'Create Account' : 'Log In'}
+            </button>
+          </form>
+
+          <button class="btn btn-outline" style="width:100%; margin-top:12px;" onclick="openModal('workerUrl')">
+            ☁️ Server: ${esc(store.workerUrl.replace('https://', ''))}
+          </button>
+        </div>
+      `;
+    }
+
+    function renderHome() {
+      const me = getUser(store.currentUserId);
+      const myGroups = store.groups.filter(g => g.memberIds.includes(me.id));
+
+      let totalOwed = 0;
+      let totalOwe = 0;
+      const groupCards = myGroups.map(g => {
+        const balances = computeGroupBalances(g);
+        const myNet = balances.find(b => b.userId === me.id)?.netCents || 0;
+        if (myNet > 0) totalOwed += myNet;
+        if (myNet < 0) totalOwe += -myNet;
+        return { g, myNet };
+      });
+
+      let bodyHtml = '';
+      if (ui.homeTab === 'groups') {
+        bodyHtml = `
+          <div class="hero-card">
+            <div class="summary-grid">
+              <div>
+                <div class="summary-label">Owed to you</div>
+                <div class="summary-val">${formatCents(totalOwed)}</div>
+              </div>
+              <div style="border-left:1px solid rgba(255,255,255,0.25); padding-left:14px;">
+                <div class="summary-label">You owe</div>
+                <div class="summary-val">${formatCents(totalOwe)}</div>
+              </div>
+            </div>
+          </div>
+
+          ${groupCards.length === 0 ? `
+            <div class="card" style="text-align:center; padding:26px;">
+              <div style="font-size:32px; margin-bottom:8px;">👥</div>
+              <div class="title">No groups yet</div>
+              <div class="subtitle">Create a group or join using an invite code.</div>
+            </div>
+          ` : groupCards.map(({ g, myNet }) => `
+            <div class="card clickable" onclick="openGroup('${esc(g.id)}')">
+              <div class="row-between">
+                <div class="row-start">
+                  <div class="avatar">📁</div>
+                  <div>
+                    <div class="title">${esc(g.name)}</div>
+                    <div class="subtitle">${g.memberIds.length} members • Code: ${esc(g.inviteCode)}</div>
+                  </div>
+                </div>
+                <div class="amount-col">
+                  <div class="amount-tag ${myNet > 0 ? 'pos' : (myNet < 0 ? 'neg' : 'muted')}">
+                    ${myNet === 0 ? 'settled' : (myNet > 0 ? 'owed to you' : 'you owe')}
+                  </div>
+                  ${myNet !== 0 ? `<div class="amount-num ${myNet > 0 ? 'pos' : 'neg'}">${formatCents(Math.abs(myNet), g.currency)}</div>` : ''}
+                </div>
+              </div>
+            </div>
+          `).join('')}
+        `;
+      } else if (ui.homeTab === 'activity') {
+        const myGroupIds = new Set(myGroups.map(g => g.id));
+        const feed = [
+          ...store.expenses.filter(e => myGroupIds.has(e.groupId)).map(e => {
+            const g = store.groups.find(gr => gr.id === e.groupId);
+            return {
+              type: 'expense',
+              groupId: e.groupId,
+              groupName: g?.name || '',
+              currency: g?.currency || 'INR',
+              title: e.description,
+              subtitle: `${getUser(e.paidBy).name} paid`,
+              amountCents: e.amountCents,
+              date: e.expenseDate
+            };
+          }),
+          ...store.settlements.filter(s => myGroupIds.has(s.groupId)).map(s => {
+            const g = store.groups.find(gr => gr.id === s.groupId);
+            return {
+              type: 'settlement',
+              groupId: s.groupId,
+              groupName: g?.name || '',
+              currency: g?.currency || 'INR',
+              title: 'Settlement',
+              subtitle: `${getUser(s.fromUserId).name} paid ${getUser(s.toUserId).name}`,
+              amountCents: s.amountCents,
+              date: s.date || 'Today'
+            };
+          })
+        ];
+
+        bodyHtml = feed.length === 0
+          ? `<div class="card" style="text-align:center; padding:26px;"><div class="subtitle">No activity yet.</div></div>`
+          : feed.map(item => `
+            <div class="card clickable" onclick="openGroup('${esc(item.groupId)}')">
+              <div class="row-between">
+                <div class="row-start">
+                  <div class="avatar">${item.type === 'settlement' ? '🤝' : '🧾'}</div>
+                  <div>
+                    <div class="title">${esc(item.title)}</div>
+                    <div class="subtitle">${esc(item.subtitle)} • ${esc(item.groupName)}</div>
+                  </div>
+                </div>
+                <div class="amount-num">${formatCents(item.amountCents, item.currency)}</div>
+              </div>
+            </div>
+          `).join('');
+      } else {
+        bodyHtml = `
+          <div class="card">
+            <div class="row-start">
+              <div class="avatar" style="background:var(--primary); color:white;">${esc(me.name[0])}</div>
+              <div>
+                <div class="title">${esc(me.name)}</div>
+                <div class="subtitle">${esc(me.email)}</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card clickable" onclick="openModal('workerUrl')">
+            <div class="row-between">
+              <div>
+                <div class="title">☁️ Cloudflare Backend URL</div>
+                <div class="subtitle">${esc(store.workerUrl)}</div>
+              </div>
+              <span>✏️</span>
+            </div>
+          </div>
+
+          <button class="btn btn-danger-outline" style="width:100%; margin-top:12px;" onclick="logout()">
+            Log Out
+          </button>
+        `;
+      }
+
+      return `
+        <div class="app-bar">
+          <div class="app-bar-title">ShareBuddy</div>
+          <div>
+            <button class="icon-btn" title="Join Group with Invite Code" onclick="openModal('joinGroup')">🔑</button>
+          </div>
+        </div>
+        <div class="screen-body">${bodyHtml}</div>
+        ${ui.homeTab === 'groups' ? `<button class="fab" onclick="openModal('createGroup')">+ New Group</button>` : ''}
+        <div class="bottom-nav">
+          <button class="nav-item ${ui.homeTab === 'groups' ? 'active' : ''}" onclick="setHomeTab('groups')">
+            <span class="nav-pill">👥</span><span>Groups</span>
+          </button>
+          <button class="nav-item ${ui.homeTab === 'activity' ? 'active' : ''}" onclick="setHomeTab('activity')">
+            <span class="nav-pill">🕒</span><span>Activity</span>
+          </button>
+          <button class="nav-item ${ui.homeTab === 'account' ? 'active' : ''}" onclick="setHomeTab('account')">
+            <span class="nav-pill">👤</span><span>Account</span>
+          </button>
+        </div>
+      `;
+    }
+
+    function renderGroupDetail() {
+      const group = store.groups.find(g => g.id === ui.activeGroupId);
+      if (!group) {
+        ui.activeGroupId = null;
+        return renderHome();
+      }
+
+      const meId = store.currentUserId;
+      const expenses = store.expenses.filter(e => e.groupId === group.id);
+      const settlements = store.settlements.filter(s => s.groupId === group.id);
+      const balances = computeGroupBalances(group);
+      const simplifiedDebts = simplifyDebts(balances);
+
+      let tabBody = '';
+      if (ui.groupTab === 'expenses') {
+        tabBody = `
+          ${expenses.length === 0 && settlements.length === 0 ? `
+            <div class="card" style="text-align:center; padding:26px;">
+              <div style="font-size:32px; margin-bottom:8px;">🧾</div>
+              <div class="title">No expenses yet</div>
+              <div class="subtitle">Tap "+ Add Expense" below to split a bill.</div>
+            </div>
+          ` : ''}
+          ${expenses.map(exp => {
+            const myShare = exp.splits.filter(s => s.userId === meId).reduce((a, b) => a + b.shareCents, 0);
+            const net = (exp.paidBy === meId ? exp.amountCents : 0) - myShare;
+            return `
+              <div class="card">
+                <div class="row-between">
+                  <div class="row-start">
+                    <div class="avatar">🧾</div>
+                    <div>
+                      <div class="title">${esc(exp.description)}</div>
+                      <div class="subtitle">${esc(getUser(exp.paidBy).name)} paid ${formatCents(exp.amountCents, group.currency)} • ${esc(exp.expenseDate)}</div>
+                    </div>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:6px;">
+                    <div class="amount-col">
+                      <div class="amount-tag ${net > 0 ? 'pos' : (net < 0 ? 'neg' : 'muted')}">
+                        ${net === 0 ? 'settled' : (net > 0 ? 'you lent' : 'you owe')}
+                      </div>
+                      ${net !== 0 ? `<div class="amount-num ${net > 0 ? 'pos' : 'neg'}">${formatCents(Math.abs(net), group.currency)}</div>` : ''}
+                    </div>
+                    <button class="icon-btn" title="Delete expense" onclick="deleteExpense('${esc(exp.id)}')">🗑️</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+          ${settlements.length > 0 ? `<div class="section-title">Settlement History</div>` : ''}
+          ${settlements.map(s => `
+            <div class="card">
+              <div class="row-between">
+                <div class="row-start">
+                  <div class="avatar">🤝</div>
+                  <div>
+                    <div class="title">${esc(getUser(s.fromUserId).name)} paid ${esc(getUser(s.toUserId).name)}</div>
+                    ${s.note ? `<div class="subtitle">${esc(s.note)}</div>` : ''}
+                  </div>
+                </div>
+                <div class="amount-num pos">${formatCents(s.amountCents, group.currency)}</div>
+              </div>
+            </div>
+          `).join('')}
+        `;
+      } else if (ui.groupTab === 'balances') {
+        tabBody = `
+          <div class="section-title" style="margin-top:0;">Suggested Settlements (Simplified)</div>
+          ${simplifiedDebts.length === 0 ? `
+            <div class="card"><div class="pos" style="font-weight:600;">✅ Everyone in this group is all settled up!</div></div>
+          ` : simplifiedDebts.map((d, idx) => `
+            <div class="card">
+              <div class="row-between">
+                <div>
+                  <div class="title">${esc(d.fromUserName)} owes ${esc(d.toUserName)}</div>
+                  <div class="amount-num neg">${formatCents(d.amountCents, group.currency)}</div>
+                </div>
+                <button class="btn btn-tonal" onclick="openSettleModal('${esc(d.fromUserId)}', '${esc(d.toUserId)}', ${d.amountCents})">
+                  Settle Up
+                </button>
+              </div>
+            </div>
+          `).join('')}
+
+          <div class="section-title">Member Net Balances</div>
+          ${balances.map(b => `
+            <div class="card">
+              <div class="row-between">
+                <div class="title">${esc(b.name)}</div>
+                <div class="amount-num ${b.netCents > 0 ? 'pos' : (b.netCents < 0 ? 'neg' : 'muted')}">
+                  ${b.netCents === 0 ? 'Settled' : formatCents(b.netCents, group.currency, true)}
+                </div>
+              </div>
+            </div>
+          `).join('')}
+        `;
+      } else {
+        tabBody = `
+          <div class="card" style="background:rgba(28,194,159,0.1); border-color:rgba(28,194,159,0.3);">
+            <div class="row-between">
+              <div>
+                <div class="title">Invite Code: ${esc(group.inviteCode)}</div>
+                <div class="subtitle">Friends can join this group using this code.</div>
+              </div>
+              <button class="btn btn-tonal" onclick="copyInvite('${esc(group.inviteCode)}')">Copy</button>
+            </div>
+          </div>
+          ${group.memberIds.map(uid => {
+            const m = getUser(uid);
+            return `
+              <div class="card">
+                <div class="row-start">
+                  <div class="avatar">${esc(m.name[0])}</div>
+                  <div>
+                    <div class="title">${esc(m.name)}</div>
+                    <div class="subtitle">${esc(m.email)}</div>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        `;
+      }
+
+      return `
+        <div class="app-bar">
+          <div class="app-bar-left">
+            <button class="icon-btn" onclick="closeGroup()">←</button>
+            <div class="app-bar-title">${esc(group.name)}</div>
+          </div>
+          <div>
+            <button class="icon-btn" title="Copy invite code" onclick="copyInvite('${esc(group.inviteCode)}')">🔗</button>
+            <button class="icon-btn" title="Add member" onclick="openModal('addMember')">➕👤</button>
+          </div>
+        </div>
+        <div class="tabs">
+          <button class="tab-btn ${ui.groupTab === 'expenses' ? 'active' : ''}" onclick="setGroupTab('expenses')">Expenses</button>
+          <button class="tab-btn ${ui.groupTab === 'balances' ? 'active' : ''}" onclick="setGroupTab('balances')">Balances</button>
+          <button class="tab-btn ${ui.groupTab === 'members' ? 'active' : ''}" onclick="setGroupTab('members')">Members</button>
+        </div>
+        <div class="screen-body">${tabBody}</div>
+        <button class="fab no-nav" onclick="openAddExpense()">+ Add Expense</button>
+      `;
+    }
+
+    let expenseDraft = {
+      description: '',
+      amount: '',
+      paidBy: '',
+      splitType: 'equal',
+      includedIds: [],
+      exactMap: {},
+      percentMap: {},
+      error: null
+    };
+
+    function openAddExpense() {
+      const group = store.groups.find(g => g.id === ui.activeGroupId);
+      const evenPct = (100 / group.memberIds.length).toFixed(1);
+      const exactMap = {};
+      const percentMap = {};
+      for (const uid of group.memberIds) {
+        exactMap[uid] = '0';
+        percentMap[uid] = evenPct;
+      }
+      expenseDraft = {
+        description: '',
+        amount: '',
+        paidBy: store.currentUserId,
+        splitType: 'equal',
+        includedIds: [...group.memberIds],
+        exactMap,
+        percentMap,
+        error: null
+      };
+      ui.showAddExpense = true;
+      render();
+    }
+
+    function renderAddExpense() {
+      const group = store.groups.find(g => g.id === ui.activeGroupId);
+      const sym = CURRENCY_SYMBOLS[group.currency] || '';
+      const totalCents = Math.round((parseFloat(expenseDraft.amount) || 0) * 100);
+      const equalMap = (totalCents > 0 && expenseDraft.includedIds.length > 0)
+        ? calculateEqualSplits(totalCents, expenseDraft.includedIds)
+        : {};
+
+      let splitSection = '';
+      if (expenseDraft.splitType === 'equal') {
+        splitSection = group.memberIds.map(uid => {
+          const m = getUser(uid);
+          const checked = expenseDraft.includedIds.includes(uid);
+          const share = checked ? (equalMap[uid] || 0) : 0;
+          return `
+            <div class="check-row">
+              <label style="display:flex; align-items:center; gap:8px; margin:0; cursor:pointer;">
+                <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleExpenseMember('${esc(uid)}')" />
+                <span>${esc(m.name)}</span>
+              </label>
+              <strong>${formatCents(share, group.currency)}</strong>
+            </div>
+          `;
+        }).join('');
+      } else if (expenseDraft.splitType === 'exact') {
+        splitSection = group.memberIds.map(uid => {
+          const m = getUser(uid);
+          return `
+            <div class="check-row">
+              <span>${esc(m.name)}</span>
+              <input type="number" step="0.01" style="width:110px; padding:6px 8px; border-radius:8px; border:1px solid #cbd5e1;"
+                value="${esc(expenseDraft.exactMap[uid] || '0')}"
+                oninput="expenseDraft.exactMap['${esc(uid)}'] = this.value" />
+            </div>
+          `;
+        }).join('');
+      } else {
+        splitSection = group.memberIds.map(uid => {
+          const m = getUser(uid);
+          return `
+            <div class="check-row">
+              <span>${esc(m.name)}</span>
+              <div style="display:flex; align-items:center; gap:4px;">
+                <input type="number" step="0.1" style="width:90px; padding:6px 8px; border-radius:8px; border:1px solid #cbd5e1;"
+                  value="${esc(expenseDraft.percentMap[uid] || '0')}"
+                  oninput="expenseDraft.percentMap['${esc(uid)}'] = this.value" />
+                <span>%</span>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      return `
+        <div class="app-bar">
+          <div class="app-bar-left">
+            <button class="icon-btn" onclick="ui.showAddExpense = false; render();">←</button>
+            <div class="app-bar-title">Add Expense</div>
+          </div>
+        </div>
+        <div class="screen-body" style="padding-bottom:24px;">
+          <div class="field">
+            <label>Description</label>
+            <input placeholder="e.g. Dinner, Cab, Groceries" value="${esc(expenseDraft.description)}"
+              oninput="expenseDraft.description = this.value" />
+          </div>
+          <div class="field">
+            <label>Amount (${esc(group.currency)})</label>
+            <input type="number" step="0.01" placeholder="${sym}0.00" value="${esc(expenseDraft.amount)}"
+              oninput="expenseDraft.amount = this.value; updateEqualPreview()" />
+          </div>
+          <div class="field">
+            <label>Paid by</label>
+            <select onchange="expenseDraft.paidBy = this.value">
+              ${group.memberIds.map(uid => `
+                <option value="${esc(uid)}" ${uid === expenseDraft.paidBy ? 'selected' : ''}>
+                  ${esc(getUser(uid).name)}
+                </option>
+              `).join('')}
+            </select>
+          </div>
+
+          <div class="section-title">Split Method</div>
+          <div class="segmented">
+            <button class="${expenseDraft.splitType === 'equal' ? 'active' : ''}" onclick="setSplitType('equal')">Equal</button>
+            <button class="${expenseDraft.splitType === 'exact' ? 'active' : ''}" onclick="setSplitType('exact')">Exact</button>
+            <button class="${expenseDraft.splitType === 'percentage' ? 'active' : ''}" onclick="setSplitType('percentage')">%</button>
+          </div>
+
+          <div class="card" id="splitSectionCard">${splitSection}</div>
+
+          ${expenseDraft.error ? `<div class="error-box">${esc(expenseDraft.error)}</div>` : ''}
+
+          <button class="btn btn-primary" style="width:100%;" onclick="saveExpense()">
+            ✓ Save Expense
+          </button>
+        </div>
+      `;
+    }
+
+    function updateEqualPreview() {
+      if (expenseDraft.splitType === 'equal') {
+        render();
+        // restore focus to amount input smoothly
+        const inputs = document.querySelectorAll('input[type="number"]');
+        if (inputs[0]) {
+          inputs[0].focus();
+          const v = inputs[0].value;
+          inputs[0].value = '';
+          inputs[0].value = v;
+        }
+      }
+    }
+
+    function renderModal() {
+      if (!ui.modal) return '';
+      const m = ui.modal;
+
+      if (m.type === 'workerUrl') {
+        return `
+          <div class="modal-backdrop">
+            <div class="modal-card">
+              <div class="title" style="font-size:17px; margin-bottom:8px;">Cloudflare Backend URL</div>
+              <div class="subtitle" style="margin-bottom:12px;">
+                In the Android APK, this connects to your deployed Cloudflare Worker.
+              </div>
+              <div class="field">
+                <label>Worker URL</label>
+                <input id="modalWorkerUrl" value="${esc(store.workerUrl)}" />
+              </div>
+              <div class="modal-actions">
+                <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
+                <button class="btn btn-primary" onclick="saveWorkerUrl()">Save</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      if (m.type === 'createGroup') {
+        return `
+          <div class="modal-backdrop">
+            <div class="modal-card">
+              <div class="title" style="font-size:17px; margin-bottom:10px;">Create Group</div>
+              <div class="field">
+                <label>Group Name</label>
+                <input id="modalGroupName" placeholder="e.g. Manali Trip" />
+              </div>
+              <div class="field">
+                <label>Currency</label>
+                <select id="modalGroupCurrency">
+                  <option value="INR">INR (₹)</option>
+                  <option value="USD">USD ($)</option>
+                  <option value="EUR">EUR (€)</option>
+                  <option value="GBP">GBP (£)</option>
+                </select>
+              </div>
+              <div class="modal-actions">
+                <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
+                <button class="btn btn-primary" onclick="createGroup()">Create</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      if (m.type === 'joinGroup') {
+        return `
+          <div class="modal-backdrop">
+            <div class="modal-card">
+              <div class="title" style="font-size:17px; margin-bottom:8px;">Join Group</div>
+              <div class="subtitle" style="margin-bottom:10px;">Try code <strong>GOA72K</strong> or <strong>FLT402</strong></div>
+              <div class="field">
+                <label>Invite Code</label>
+                <input id="modalInviteCode" placeholder="e.g. GOA72K" />
+              </div>
+              <div class="modal-actions">
+                <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
+                <button class="btn btn-primary" onclick="joinGroup()">Join</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      if (m.type === 'addMember') {
+        return `
+          <div class="modal-backdrop">
+            <div class="modal-card">
+              <div class="title" style="font-size:17px; margin-bottom:10px;">Add Friend to Group</div>
+              <div class="field">
+                <label>Friend Name</label>
+                <input id="modalFriendName" placeholder="e.g. Neha" />
+              </div>
+              <div class="field">
+                <label>Friend Email</label>
+                <input id="modalFriendEmail" type="email" placeholder="neha@example.com" />
+              </div>
+              <div class="modal-actions">
+                <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
+                <button class="btn btn-primary" onclick="addMember()">Add</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      if (m.type === 'settle') {
+        return `
+          <div class="modal-backdrop">
+            <div class="modal-card">
+              <div class="title" style="font-size:17px; margin-bottom:8px;">Record Settlement</div>
+              <div style="font-weight:600; font-size:14px; margin-bottom:12px;">
+                ${esc(getUser(m.fromUserId).name)} pays ${esc(getUser(m.toUserId).name)}
+              </div>
+              <div class="field">
+                <label>Amount</label>
+                <input id="modalSettleAmt" type="number" step="0.01" value="${(m.amountCents / 100).toFixed(2)}" />
+              </div>
+              <div class="field">
+                <label>Note (optional)</label>
+                <input id="modalSettleNote" placeholder="e.g. UPI / Cash" />
+              </div>
+              <div class="modal-actions">
+                <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
+                <button class="btn btn-primary" onclick="confirmSettle()">Confirm</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      return '';
+    }
+
+    // ---- EVENT HANDLERS ----
+    window.setAuthTab = (t) => { ui.authTab = t; render(); };
+    window.handleAuthSubmit = (e) => {
+      e.preventDefault();
+      ui.loggedIn = true;
+      showToast('Signed in (Browser Preview)');
+    };
+    window.logout = () => { ui.loggedIn = false; ui.activeGroupId = null; render(); };
+    window.setHomeTab = (t) => { ui.homeTab = t; render(); };
+    window.openGroup = (id) => { ui.activeGroupId = id; ui.groupTab = 'expenses'; render(); };
+    window.closeGroup = () => { ui.activeGroupId = null; render(); };
+    window.setGroupTab = (t) => { ui.groupTab = t; render(); };
+    window.openModal = (type) => { ui.modal = { type }; render(); };
+    window.closeModal = () => { ui.modal = null; render(); };
+
+    window.saveWorkerUrl = () => {
+      const val = document.getElementById('modalWorkerUrl').value.trim();
+      if (val) store.workerUrl = val;
+      saveStore();
+      ui.modal = null;
+      showToast('Worker URL saved');
+    };
+
+    window.createGroup = () => {
+      const name = document.getElementById('modalGroupName').value.trim();
+      const currency = document.getElementById('modalGroupCurrency').value;
+      if (name.length < 2) return showToast('Enter a valid group name');
+      const code = Math.random().toString(36).substring(2, 8).toUpperCase();
+      store.groups.unshift({
+        id: 'g_' + Date.now(),
+        name,
+        currency,
+        inviteCode: code,
+        memberIds: [store.currentUserId]
+      });
+      saveStore();
+      ui.modal = null;
+      showToast('Group created!');
+    };
+
+    window.joinGroup = () => {
+      const code = document.getElementById('modalInviteCode').value.trim().toUpperCase();
+      const group = store.groups.find(g => g.inviteCode === code);
+      if (!group) return showToast('Invalid invite code');
+      if (!group.memberIds.includes(store.currentUserId)) {
+        group.memberIds.push(store.currentUserId);
+        saveStore();
+      }
+      ui.modal = null;
+      showToast('Joined ' + group.name);
+    };
+
+    window.addMember = () => {
+      const name = document.getElementById('modalFriendName').value.trim();
+      const email = document.getElementById('modalFriendEmail').value.trim().toLowerCase();
+      if (!name || !email) return showToast('Name and email required');
+      let user = store.users.find(u => u.email === email);
+      if (!user) {
+        user = { id: 'u_' + Date.now(), name, email };
+        store.users.push(user);
+      }
+      const group = store.groups.find(g => g.id === ui.activeGroupId);
+      if (group && !group.memberIds.includes(user.id)) {
+        group.memberIds.push(user.id);
+      }
+      saveStore();
+      ui.modal = null;
+      showToast(name + ' added!');
+    };
+
+    window.copyInvite = (code) => {
+      if (navigator.clipboard) navigator.clipboard.writeText(code).catch(() => {});
+      showToast('Invite code ' + code + ' copied!');
+    };
+
+    window.deleteExpense = (id) => {
+      store.expenses = store.expenses.filter(e => e.id !== id);
+      saveStore();
+      showToast('Expense deleted');
+    };
+
+    window.openSettleModal = (fromUserId, toUserId, amountCents) => {
+      ui.modal = { type: 'settle', fromUserId, toUserId, amountCents };
+      render();
+    };
+
+    window.confirmSettle = () => {
+      const amt = Math.round((parseFloat(document.getElementById('modalSettleAmt').value) || 0) * 100);
+      const note = document.getElementById('modalSettleNote').value.trim();
+      if (amt <= 0) return showToast('Enter a valid amount');
+      store.settlements.unshift({
+        id: 's_' + Date.now(),
+        groupId: ui.activeGroupId,
+        fromUserId: ui.modal.fromUserId,
+        toUserId: ui.modal.toUserId,
+        amountCents: amt,
+        note,
+        date: new Date().toISOString().slice(0, 10)
+      });
+      saveStore();
+      ui.modal = null;
+      showToast('Settlement recorded!');
+    };
+
+    window.setSplitType = (t) => {
+      expenseDraft.splitType = t;
+      expenseDraft.error = null;
+      render();
+    };
+
+    window.toggleExpenseMember = (uid) => {
+      if (expenseDraft.includedIds.includes(uid)) {
+        expenseDraft.includedIds = expenseDraft.includedIds.filter(x => x !== uid);
+      } else {
+        expenseDraft.includedIds.push(uid);
+      }
+      render();
+    };
+
+    window.saveExpense = () => {
+      const group = store.groups.find(g => g.id === ui.activeGroupId);
+      const desc = expenseDraft.description.trim();
+      const totalCents = Math.round((parseFloat(expenseDraft.amount) || 0) * 100);
+      if (!desc) { expenseDraft.error = 'Please enter a description.'; return render(); }
+      if (totalCents <= 0) { expenseDraft.error = 'Enter an amount greater than 0.'; return render(); }
+
+      let splits = [];
+      if (expenseDraft.splitType === 'equal') {
+        if (expenseDraft.includedIds.length === 0) {
+          expenseDraft.error = 'Select at least one member.';
+          return render();
+        }
+        const map = calculateEqualSplits(totalCents, expenseDraft.includedIds);
+        splits = Object.entries(map).map(([userId, shareCents]) => ({ userId, shareCents }));
+      } else if (expenseDraft.splitType === 'exact') {
+        let sum = 0;
+        for (const uid of group.memberIds) {
+          const cents = Math.round((parseFloat(expenseDraft.exactMap[uid]) || 0) * 100);
+          if (cents > 0) splits.push({ userId: uid, shareCents: cents });
+          sum += cents;
+        }
+        if (sum !== totalCents) {
+          expenseDraft.error = `Exact splits (${formatCents(sum, group.currency)}) must equal ${formatCents(totalCents, group.currency)}.`;
+          return render();
+        }
+      } else {
+        let pctSum = 0;
+        let allocated = 0;
+        let lastPosIdx = -1;
+        for (const uid of group.memberIds) {
+          const pct = parseFloat(expenseDraft.percentMap[uid]) || 0;
+          pctSum += pct;
+          const share = Math.round((totalCents * pct) / 100);
+          if (pct > 0) {
+            lastPosIdx = splits.length;
+            splits.push({ userId: uid, shareCents: share });
+            allocated += share;
+          }
+        }
+        if (Math.abs(pctSum - 100) > 0.2) {
+          expenseDraft.error = `Percentages must equal 100% (currently ${pctSum.toFixed(1)}%).`;
+          return render();
+        }
+        if (lastPosIdx >= 0) {
+          splits[lastPosIdx].shareCents += (totalCents - allocated);
+        }
+      }
+
+      store.expenses.unshift({
+        id: 'e_' + Date.now(),
+        groupId: group.id,
+        description: desc,
+        amountCents: totalCents,
+        paidBy: expenseDraft.paidBy,
+        splitType: expenseDraft.splitType,
+        category: 'general',
+        expenseDate: new Date().toISOString().slice(0, 10),
+        splits
+      });
+      saveStore();
+      ui.showAddExpense = false;
+      showToast('Expense added!');
+    };
+
+    function render() {
+      updateDemoUserDropdown();
+      const root = document.getElementById('app');
+      let screenHtml = '';
+      if (!ui.loggedIn) {
+        screenHtml = renderLogin();
+      } else if (ui.showAddExpense) {
+        screenHtml = renderAddExpense();
+      } else if (ui.activeGroupId) {
+        screenHtml = renderGroupDetail();
+      } else {
+        screenHtml = renderHome();
+      }
+
+      root.innerHTML = screenHtml + renderModal() + (ui.toast ? `<div class="toast">${esc(ui.toast)}</div>` : '');
+    }
+
+    render();
+  </script>
+</body>
+</html>

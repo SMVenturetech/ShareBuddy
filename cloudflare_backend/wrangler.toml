@@ -1,0 +1,13 @@
+name = "sharebuddy-api"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sharebuddy-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# For local development, create a `.dev.vars` file with:
+#   JWT_SECRET=your-local-dev-secret-at-least-32-chars
+# For production, set it securely via Wrangler:
+#   npx wrangler secret put JWT_SECRET
