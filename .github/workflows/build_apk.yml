@@ -32,8 +32,10 @@ jobs:
         working-directory: ./flutter_app
         run: |
           cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml.bak || true
-          flutter create . --platforms=android --org com.smventure
+          cp test/widget_test.dart /tmp/widget_test.dart.bak || true
+          flutter create . --platforms=android --org com.smventure --project-name share_buddy
           cp /tmp/AndroidManifest.xml.bak android/app/src/main/AndroidManifest.xml || true
+          cp /tmp/widget_test.dart.bak test/widget_test.dart || true
           flutter pub get
 
       - name: Run Unit Tests
