@@ -102,7 +102,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Split expenses effortlessly with Cloudflare sync',
+                          'Split expenses effortlessly',
                           style: TextStyle(
                             color: Colors.white.withOpacity(0.85),
                             fontSize: 13,
