@@ -112,10 +112,6 @@ final authProvider = StateNotifierProvider<AuthNotifier, AuthState>((ref) {
   return AuthNotifier(ref.watch(authStorageProvider), ref.watch(apiClientProvider));
 });
 
-final workerUrlProvider = FutureProvider<String>((ref) async {
-  return ref.watch(authStorageProvider).getBaseUrl();
-});
-
 final groupsProvider = FutureProvider<List<GroupSummary>>((ref) async {
   final user = ref.watch(authProvider).user;
   if (user == null) return [];

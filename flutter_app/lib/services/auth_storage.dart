@@ -3,33 +3,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/models.dart';
 
 class AuthStorage {
-  static const _tokenKey = 'sharebuddy_jwt_token';
-  static const _userKey = 'sharebuddy_user_json';
-  static const _baseUrlKey = 'sharebuddy_worker_url';
+  static const _tokenKey = 'xpensesplit_jwt_token';
+  static const _userKey = 'xpensesplit_user_json';
 
-  /// Default Cloudflare Worker URL. Leave empty to prompt configuration in-app,
-  /// or set your deployed `https://sharebuddy-api.<subdomain>.workers.dev` URL.
-  static const String defaultWorkerUrl = '';
+  /// Built-in Cloudflare Worker API URL.
+  static const String defaultWorkerUrl = 'https://sharebuddy-api.sanumpzha.workers.dev';
 
-  Future<String> getBaseUrl() async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString(_baseUrlKey);
-    if (saved == null || saved.trim().isEmpty) return defaultWorkerUrl;
-    return _normalizeUrl(saved);
-  }
-
-  Future<void> setBaseUrl(String url) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_baseUrlKey, _normalizeUrl(url));
-  }
-
-  String _normalizeUrl(String url) {
-    var cleaned = url.trim();
-    while (cleaned.endsWith('/')) {
-      cleaned = cleaned.substring(0, cleaned.length - 1);
-    }
-    return cleaned;
-  }
+  Future<String> getBaseUrl() async => defaultWorkerUrl;
 
   Future<void> saveSession({required String token, required AppUser user}) async {
     final prefs = await SharedPreferences.getInstance();

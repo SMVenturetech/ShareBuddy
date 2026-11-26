@@ -1,4 +1,4 @@
-package com.smventure.sharebuddy
+package com.smventure.xpense_split
 
 import io.flutter.embedding.android.FlutterActivity
 

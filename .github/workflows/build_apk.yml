@@ -1,4 +1,4 @@
-name: Build ShareBuddy APK
+name: Build XpenseSplit APK
 
 on:
   push:
@@ -33,7 +33,7 @@ jobs:
         run: |
           cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml.bak || true
           cp test/widget_test.dart /tmp/widget_test.dart.bak || true
-          flutter create . --platforms=android --org com.smventure --project-name share_buddy
+          flutter create . --platforms=android --org com.smventure --project-name xpense_split
           cp /tmp/AndroidManifest.xml.bak android/app/src/main/AndroidManifest.xml || true
           cp /tmp/widget_test.dart.bak test/widget_test.dart || true
           flutter pub get
@@ -49,5 +49,5 @@ jobs:
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: ShareBuddy-release-apk
+          name: XpenseSplit-release-apk
           path: flutter_app/build/app/outputs/flutter-apk/app-release.apk

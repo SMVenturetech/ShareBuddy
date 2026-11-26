@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ShareBuddy — Web App</title>
+  <title>XpenseSplit — Web App</title>
   <style>
     :root {
       --slate-50: #f8fafc;
@@ -185,9 +185,9 @@
   <div class="phone-shell" id="app"></div>
 
   <script>
-    const TOKEN_KEY = 'sharebuddy_web_token';
-    const USER_KEY = 'sharebuddy_web_user';
-    const URL_KEY = 'sharebuddy_web_worker_url';
+    const TOKEN_KEY = 'xpensesplit_web_token';
+    const USER_KEY = 'xpensesplit_web_user';
+    const WORKER_URL = 'https://sharebuddy-api.sanumpzha.workers.dev';
 
     const CURRENCY_SYMBOLS = { INR: '₹', USD: '$', EUR: '€', GBP: '£', AED: 'AED ' };
 
@@ -211,7 +211,6 @@
     }
 
     let state = {
-      workerUrl: (localStorage.getItem(URL_KEY) || '').replace(/\/+$/, ''),
       token: localStorage.getItem(TOKEN_KEY) || '',
       user: (() => { try { return JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch { return null; } })(),
       authMode: 'login',
@@ -233,10 +232,9 @@
     }
 
     async function api(path, opts = {}) {
-      if (!state.workerUrl) throw new Error('Please configure your Cloudflare Backend URL first.');
       const headers = { 'Content-Type': 'application/json' };
       if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
-      const res = await fetch(state.workerUrl + path, { ...opts, headers });
+      const res = await fetch(WORKER_URL + path, { ...opts, headers });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || ('Request failed (' + res.status + ')'));
       return data;
@@ -273,7 +271,7 @@
         <div class="main-scroll" style="padding:26px 20px;">
           <div style="background:linear-gradient(135deg,#059669,#0f766e); color:white; padding:24px; border-radius:28px; margin-bottom:20px;">
             <div style="font-size:28px; margin-bottom:10px;">💳</div>
-            <div style="font-size:26px; font-weight:800;">ShareBuddy</div>
+            <div style="font-size:26px; font-weight:800;">XpenseSplit</div>
             <div style="font-size:13px; opacity:0.86; margin-top:4px;">Split expenses effortlessly with Cloudflare sync</div>
           </div>
 
@@ -289,12 +287,6 @@
               ${state.authError ? `<div class="error-box">${esc(state.authError)}</div>` : ''}
               <button class="btn-emerald" type="submit">${reg ? 'Create Account' : 'Log In'}</button>
             </form>
-          </div>
-
-          <div style="margin-top:14px;">
-            <button class="btn-outline" onclick="state.modal={type:'workerUrl'}; render();">
-              ☁️ ${state.workerUrl ? 'Server: ' + esc(state.workerUrl.replace('https://','')) : 'Configure Cloudflare Backend URL'}
-            </button>
           </div>
         </div>
       `;
@@ -437,7 +429,6 @@
               </div>
             </div>
           </div>
-          <button class="btn-outline" onclick="state.modal={type:'workerUrl'}; render();">☁️ Server: ${esc(state.workerUrl)}</button>
           <button class="btn-outline" style="color:var(--rose-700);" onclick="logout()">Log Out</button>
         </div>
       `;
@@ -504,19 +495,6 @@
     function renderModal() {
       const m = state.modal;
       if (!m) return '';
-      if (m.type === 'workerUrl') {
-        return `
-          <div class="sheet-backdrop">
-            <div class="sheet">
-              <div class="sheet-head"><strong>Cloudflare Backend URL</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
-              <div class="sheet-body stack-4">
-                <input class="field-input" id="mWorkerUrl" placeholder="https://sharebuddy-api.xxx.workers.dev" value="${esc(state.workerUrl)}" />
-                <button class="btn-emerald" onclick="saveWorkerUrl()">Save URL</button>
-              </div>
-            </div>
-          </div>
-        `;
-      }
       if (m.type === 'createGroup') {
         return `
           <div class="sheet-backdrop">
@@ -597,13 +575,6 @@
       state.token = ''; state.user = null; state.groups = []; state.summary = null; state.activeGroupId = null;
       localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(USER_KEY);
       render();
-    };
-
-    window.saveWorkerUrl = () => {
-      state.workerUrl = document.getElementById('mWorkerUrl').value.trim().replace(/\/+$/, '');
-      localStorage.setItem(URL_KEY, state.workerUrl);
-      state.modal = null;
-      showToast('Backend URL saved');
     };
 
     window.createGroup = async () => {

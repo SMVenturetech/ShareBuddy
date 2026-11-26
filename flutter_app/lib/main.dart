@@ -6,18 +6,18 @@ import 'state/app_providers.dart';
 import 'utils/ui_helpers.dart';
 
 void main() {
-  runApp(const ProviderScope(child: ShareBuddyApp()));
+  runApp(const ProviderScope(child: XpenseSplitApp()));
 }
 
-class ShareBuddyApp extends ConsumerWidget {
-  const ShareBuddyApp({super.key});
+class XpenseSplitApp extends ConsumerWidget {
+  const XpenseSplitApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authProvider);
 
     return MaterialApp(
-      title: 'ShareBuddy',
+      title: 'XpenseSplit',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,

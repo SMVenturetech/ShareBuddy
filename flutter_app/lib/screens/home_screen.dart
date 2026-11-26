@@ -174,40 +174,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  Future<void> _editWorkerUrlDialog() async {
-    final storage = ref.read(authStorageProvider);
-    final current = await storage.getBaseUrl();
-    if (!mounted) return;
-    final ctrl = TextEditingController(text: current);
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Cloudflare Backend URL'),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: TextInputType.url,
-          decoration: const InputDecoration(
-            labelText: 'Worker Base URL',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () async {
-              await storage.setBaseUrl(ctrl.text);
-              ref.invalidate(workerUrlProvider);
-              await _refreshAll();
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-  }
-
   Future<void> _openGlobalAddExpense(List<GroupSummary> groups, AppUser? user) async {
     if (user == null) return;
     if (groups.isEmpty) {
@@ -267,7 +233,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final user = ref.watch(authProvider).user;
     final groupsAsync = ref.watch(groupsProvider);
     final summaryAsync = ref.watch(summaryProvider);
-    final workerUrlAsync = ref.watch(workerUrlProvider);
 
     final groups = groupsAsync.valueOrNull ?? const <GroupSummary>[];
     final summary = summaryAsync.valueOrNull;
@@ -280,7 +245,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           _buildDashboardTab(user, groupsAsync, summaryAsync),
           _buildFriendsTab(groups, summary, user),
           _buildActivityTab(summaryAsync),
-          _buildAccountTab(user, summary, workerUrlAsync),
+          _buildAccountTab(user, summary),
         ],
       ),
       bottomNavigationBar: _BottomNavBar(
@@ -348,7 +313,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                         ),
                         Text(
-                          user?.name ?? 'ShareBuddy',
+                          user?.name ?? 'XpenseSplit',
                           style: const TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.w700,
@@ -1320,7 +1285,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget _buildAccountTab(
     AppUser? user,
     OverallSummary? summary,
-    AsyncValue<String> workerUrlAsync,
   ) {
     return SafeArea(
       bottom: false,
@@ -1387,7 +1351,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: const Text(
-                          'ShareBuddy Cloud',
+                          'XpenseSplit Cloud',
                           style: TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w700,
@@ -1480,29 +1444,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             child: Column(
               children: [
-                ListTile(
-                  onTap: _editWorkerUrlDialog,
-                  leading: Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: AppPalette.slate100,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(Icons.cloud_outlined, size: 20, color: AppPalette.slate600),
-                  ),
-                  title: const Text(
-                    'Cloudflare Backend URL',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: workerUrlAsync.when(
-                    data: (u) => Text(u, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    loading: () => const Text('Loading...'),
-                    error: (_, __) => const Text('Not configured'),
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded, color: AppPalette.slate400),
-                ),
-                const Divider(height: 1, color: AppPalette.slate100),
                 ListTile(
                   onTap: () => ref.read(authProvider.notifier).logout(),
                   leading: Container(

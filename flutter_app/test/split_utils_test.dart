@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:share_buddy/utils/split_utils.dart';
+import 'package:xpense_split/utils/split_utils.dart';
 
 void main() {
   test('calculateEqualSplits distributes remainder cents deterministically', () {

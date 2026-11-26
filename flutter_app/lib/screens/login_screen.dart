@@ -42,103 +42,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
   }
 
-  Future<void> _openServerSettings() async {
-    final storage = ref.read(authStorageProvider);
-    final api = ref.read(apiClientProvider);
-    final currentUrl = await storage.getBaseUrl();
-    if (!mounted) return;
-
-    final urlCtrl = TextEditingController(text: currentUrl);
-    String? testStatus;
-    bool testing = false;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Cloudflare Backend URL'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Enter your deployed Cloudflare Worker URL (e.g. https://sharebuddy-api.yourname.workers.dev).',
-                style: TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: urlCtrl,
-                keyboardType: TextInputType.url,
-                decoration: const InputDecoration(
-                  labelText: 'Worker URL',
-                  border: OutlineInputBorder(),
-                  hintText: 'https://sharebuddy-api.xxx.workers.dev',
-                ),
-              ),
-              if (testStatus != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  testStatus!,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: testStatus!.startsWith('Connected')
-                        ? AppPalette.emerald600
-                        : Colors.red,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: testing
-                  ? null
-                  : () async {
-                      setDialogState(() {
-                        testing = true;
-                        testStatus = null;
-                      });
-                      await storage.setBaseUrl(urlCtrl.text);
-                      ref.invalidate(workerUrlProvider);
-                      try {
-                        await api.testConnection();
-                        setDialogState(() {
-                          testing = false;
-                          testStatus = 'Connected! Cloudflare Worker is healthy.';
-                        });
-                      } catch (e) {
-                        setDialogState(() {
-                          testing = false;
-                          testStatus = 'Failed: $e';
-                        });
-                      }
-                    },
-              child: Text(testing ? 'Testing...' : 'Test'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                await storage.setBaseUrl(urlCtrl.text);
-                ref.invalidate(workerUrlProvider);
-                if (ctx.mounted) Navigator.of(ctx).pop();
-              },
-              style: FilledButton.styleFrom(backgroundColor: AppPalette.emerald600),
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authProvider);
-    final urlAsync = ref.watch(workerUrlProvider);
 
     return Scaffold(
       backgroundColor: AppPalette.slate50,
@@ -186,7 +92,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                         const SizedBox(height: 14),
                         const Text(
-                          'ShareBuddy',
+                          'XpenseSplit',
                           style: TextStyle(
                             color: Colors.white,
                             fontSize: 26,
@@ -420,29 +326,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 ),
                         ),
                       ],
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  OutlinedButton.icon(
-                    onPressed: _openServerSettings,
-                    style: OutlinedButton.styleFrom(
-                      backgroundColor: Colors.white,
-                      foregroundColor: AppPalette.slate600,
-                      side: const BorderSide(color: AppPalette.slate200),
-                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    ),
-                    icon: const Icon(Icons.cloud_outlined, size: 18),
-                    label: Text(
-                      urlAsync.when(
-                        data: (u) => u.isEmpty
-                            ? 'Configure Cloudflare Backend URL'
-                            : 'Server: ${u.replaceFirst('https://', '')}',
-                        loading: () => 'Configure Cloudflare Backend URL',
-                        error: (_, __) => 'Configure Cloudflare Backend URL',
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                     ),
                   ),
                 ],
