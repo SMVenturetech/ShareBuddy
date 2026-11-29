@@ -103,6 +103,18 @@ class AuthNotifier extends StateNotifier<AuthState> {
     state = const AuthState(initializing: false);
   }
 
+  Future<void> deleteAccount() async {
+    state = state.copyWith(busy: true, clearError: true);
+    try {
+      await _api.deleteAccount();
+      await _storage.clearSession();
+      state = const AuthState(initializing: false);
+    } catch (e) {
+      state = state.copyWith(busy: false, error: e.toString());
+      rethrow;
+    }
+  }
+
   void clearError() {
     state = state.copyWith(clearError: true);
   }

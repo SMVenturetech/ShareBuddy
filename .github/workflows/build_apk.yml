@@ -32,22 +32,52 @@ jobs:
         working-directory: ./flutter_app
         run: |
           cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml.bak || true
+          cp android/app/build.gradle /tmp/build.gradle.bak || true
+          cp android/app/src/main/kotlin/com/smventure/xpense_split/MainActivity.kt /tmp/MainActivity.kt.bak || true
           cp test/widget_test.dart /tmp/widget_test.dart.bak || true
           flutter create . --platforms=android --org com.smventure --project-name xpense_split
           cp /tmp/AndroidManifest.xml.bak android/app/src/main/AndroidManifest.xml || true
+          cp /tmp/build.gradle.bak android/app/build.gradle || true
+          mkdir -p android/app/src/main/kotlin/com/smventure/xpense_split
+          cp /tmp/MainActivity.kt.bak android/app/src/main/kotlin/com/smventure/xpense_split/MainActivity.kt || true
           cp /tmp/widget_test.dart.bak test/widget_test.dart || true
           flutter pub get
+
+      - name: Configure Android Release Signing (if secrets set)
+        working-directory: ./flutter_app
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ] && [ -n "${ANDROID_STORE_PASSWORD:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' \
+              "$ANDROID_STORE_PASSWORD" "$ANDROID_KEY_PASSWORD" "$ANDROID_KEY_ALIAS" > android/key.properties
+            echo "Configured Play Store release keystore signing."
+          else
+            echo "Notice: ANDROID_KEYSTORE_* secrets not set; building with debug signing fallback."
+          fi
 
       - name: Run Unit Tests
         working-directory: ./flutter_app
         run: flutter test
 
-      - name: Build Android APK
+      - name: Build Android APK & Release AAB
         working-directory: ./flutter_app
-        run: flutter build apk --release
+        run: |
+          flutter build apk --release --build-number=${{ github.run_number }}
+          flutter build appbundle --release --build-number=${{ github.run_number }}
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
           name: XpenseSplit-release-apk
           path: flutter_app/build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Upload Release App Bundle (AAB)
+        uses: actions/upload-artifact@v4
+        with:
+          name: XpenseSplit-release-aab
+          path: flutter_app/build/app/outputs/bundle/release/app-release.aab

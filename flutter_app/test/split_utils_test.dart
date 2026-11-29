@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:xpense_split/models/models.dart';
+import 'package:xpense_split/utils/csv_export.dart';
 import 'package:xpense_split/utils/split_utils.dart';
 
 void main() {
@@ -13,5 +15,53 @@ void main() {
   test('calculatePercentageSplits sums exactly to total cents', () {
     final splits = calculatePercentageSplits(1001, {'u1': 50.0, 'u2': 30.0, 'u3': 20.0});
     expect(splits.values.reduce((a, b) => a + b), 1001);
+  });
+
+  test('buildGroupCsv outputs header, expense net impacts, and total balance', () {
+    const detail = GroupDetail(
+      group: GroupSummary(
+        id: 'g1',
+        name: 'Trip',
+        currency: 'INR',
+        inviteCode: 'ABC123',
+        createdBy: 'u1',
+        createdAt: '2026-11-29T00:00:00Z',
+        memberCount: 2,
+        myNetCents: 15000,
+      ),
+      members: [
+        AppUser(id: 'u1', name: 'Sanoj', email: 's@example.com'),
+        AppUser(id: 'u2', name: 'Ranjit', email: 'r@example.com'),
+      ],
+      expenses: [
+        ExpenseItem(
+          id: 'e1',
+          groupId: 'g1',
+          description: 'Tea, Snacks',
+          amountCents: 30000,
+          paidBy: 'u1',
+          paidByName: 'Sanoj',
+          splitType: 'equal',
+          category: 'Food',
+          expenseDate: '2026-11-29',
+          createdAt: '2026-11-29T00:00:00Z',
+          splits: [
+            ExpenseSplitItem(userId: 'u1', userName: 'Sanoj', shareCents: 15000),
+            ExpenseSplitItem(userId: 'u2', userName: 'Ranjit', shareCents: 15000),
+          ],
+        ),
+      ],
+      settlements: [],
+      balances: [
+        MemberBalance(userId: 'u1', name: 'Sanoj', email: 's@example.com', netCents: 15000),
+        MemberBalance(userId: 'u2', name: 'Ranjit', email: 'r@example.com', netCents: -15000),
+      ],
+      simplifiedDebts: [],
+    );
+
+    final csv = buildGroupCsv(detail);
+    expect(csv, contains('Date,Description,Category,Cost,Currency,Sanoj,Ranjit'));
+    expect(csv, contains('2026-11-29,"Tea, Snacks",Food,300.00,INR,150.00,-150.00'));
+    expect(csv, contains(',Total balance,,,INR,150.00,-150.00'));
   });
 }

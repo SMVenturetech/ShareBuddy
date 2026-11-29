@@ -132,6 +132,10 @@ class ApiClient {
     return AppUser.fromJson(data['user'] as Map<String, dynamic>);
   }
 
+  Future<void> deleteAccount() async {
+    await _request('DELETE', '/api/auth/me');
+  }
+
   Future<String> requestPasswordReset({required String email}) async {
     final data = await _request(
       'POST',

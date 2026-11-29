@@ -1,8 +1,12 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import '../models/models.dart';
 import '../state/app_providers.dart';
+import '../utils/csv_export.dart';
 import '../utils/split_utils.dart';
 import '../utils/ui_helpers.dart';
 import 'add_expense_screen.dart';
@@ -163,6 +167,32 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
     ref.invalidate(summaryProvider);
   }
 
+  Future<void> _exportGroupCsv(GroupDetail detail) async {
+    final csv = buildGroupCsv(detail);
+    final safeName = detail.group.name
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
+        .replaceAll(RegExp(r'^_|_$'), '');
+    final fileName = '${safeName.isEmpty ? 'xpensesplit' : safeName}_export.csv';
+
+    try {
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/$fileName');
+      await file.writeAsString(csv);
+      await Share.shareXFiles(
+        [XFile(file.path, mimeType: 'text/csv')],
+        subject: '${detail.group.name} — XpenseSplit CSV Export',
+      );
+    } catch (_) {
+      await Clipboard.setData(ClipboardData(text: csv));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('CSV copied to clipboard!')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final detailAsync = ref.watch(groupDetailProvider(widget.groupId));
@@ -311,6 +341,21 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                                       ),
                                     ],
                                   ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              InkWell(
+                                onTap: () => _exportGroupCsv(detail),
+                                borderRadius: BorderRadius.circular(14),
+                                child: Container(
+                                  width: 38,
+                                  height: 38,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withOpacity(0.16),
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: const Icon(Icons.download_rounded,
+                                      size: 18, color: Colors.white),
                                 ),
                               ),
                               const SizedBox(width: 8),
@@ -1314,6 +1359,123 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                       ),
                     ],
                   ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (detail.expenses.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          _buildCategoryBreakdownCard(detail, currency),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildCategoryBreakdownCard(GroupDetail detail, String currency) {
+    final totalsByCat = <String, int>{};
+    var totalSpend = 0;
+    for (final e in detail.expenses) {
+      final vis = categoryVisualFor(e.category);
+      totalsByCat[vis.id] = (totalsByCat[vis.id] ?? 0) + e.amountCents;
+      totalSpend += e.amountCents;
+    }
+    final sorted = totalsByCat.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 8),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Spending by category',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppPalette.slate500),
+              ),
+              Text(
+                formatCents(totalSpend, currency: currency),
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppPalette.slate800),
+              ),
+            ],
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: AppPalette.slate200),
+          ),
+          child: Column(
+            children: [
+              for (var i = 0; i < sorted.length; i++) ...[
+                if (i > 0) const SizedBox(height: 12),
+                Builder(
+                  builder: (_) {
+                    final entry = sorted[i];
+                    final vis = categoryVisualFor(entry.key);
+                    final ratio = totalSpend > 0 ? (entry.value / totalSpend).clamp(0.0, 1.0) : 0.0;
+                    final pct = (ratio * 100).round();
+                    return Column(
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 30,
+                              height: 30,
+                              decoration: BoxDecoration(
+                                color: vis.bg,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: vis.border),
+                              ),
+                              child: Icon(vis.icon, size: 15, color: vis.fg),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                vis.label,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppPalette.slate800,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '$pct%',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: AppPalette.slate400,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              formatCents(entry.value, currency: currency),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: AppPalette.slate900,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: LinearProgressIndicator(
+                            value: ratio,
+                            minHeight: 6,
+                            backgroundColor: AppPalette.slate100,
+                            valueColor: AlwaysStoppedAnimation<Color>(vis.fg),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ],
             ],

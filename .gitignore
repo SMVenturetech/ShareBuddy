@@ -13,6 +13,9 @@ local.properties
 **/android/**/gradle/wrapper/gradle-wrapper.jar
 **/android/.gradle
 **/android/app/build/
+*.jks
+*.keystore
+key.properties
 
 # Cloudflare / Node
 node_modules/

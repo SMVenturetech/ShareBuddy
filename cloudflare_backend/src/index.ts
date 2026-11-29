@@ -111,7 +111,9 @@ async function authenticate(request: Request, env: Env): Promise<PublicUser | nu
   const payload = await verifyJwt(token, env.JWT_SECRET);
   if (!payload) return null;
 
-  const user = await env.DB.prepare('SELECT id, name, email FROM users WHERE id = ?')
+  const user = await env.DB.prepare(
+    "SELECT id, name, email FROM users WHERE id = ? AND password_hash != 'DELETED'"
+  )
     .bind(payload.sub)
     .first<PublicUser>();
   return user ?? null;
@@ -392,7 +394,9 @@ export default {
           );
         }
 
-        const userRow = await env.DB.prepare('SELECT id, name, email FROM users WHERE email = ?')
+        const userRow = await env.DB.prepare(
+          "SELECT id, name, email FROM users WHERE email = ? AND password_hash != 'DELETED'"
+        )
           .bind(email)
           .first<PublicUser>();
 
@@ -498,6 +502,61 @@ export default {
 
       if (method === 'GET' && path === '/api/auth/me') {
         return json({ user: currentUser });
+      }
+
+      if (method === 'DELETE' && path === '/api/auth/me') {
+        await env.DB.prepare('DELETE FROM password_resets WHERE user_id = ?')
+          .bind(currentUser.id)
+          .run();
+
+        const soloGroups = await env.DB.prepare(
+          `SELECT g.id FROM groups g
+           WHERE g.created_by = ?
+             AND NOT EXISTS (
+               SELECT 1 FROM group_members gm
+               WHERE gm.group_id = g.id AND gm.user_id != ?
+             )`
+        )
+          .bind(currentUser.id, currentUser.id)
+          .all<{ id: string }>();
+
+        for (const g of soloGroups.results) {
+          await env.DB.prepare('DELETE FROM groups WHERE id = ?').bind(g.id).run();
+        }
+
+        const refCheck = await env.DB.prepare(
+          `SELECT (
+             (SELECT COUNT(*) FROM groups WHERE created_by = ?) +
+             (SELECT COUNT(*) FROM expenses WHERE paid_by = ? OR created_by = ?) +
+             (SELECT COUNT(*) FROM expense_splits WHERE user_id = ?) +
+             (SELECT COUNT(*) FROM settlements WHERE from_user_id = ? OR to_user_id = ? OR created_by = ?)
+           ) AS total_refs`
+        )
+          .bind(
+            currentUser.id,
+            currentUser.id,
+            currentUser.id,
+            currentUser.id,
+            currentUser.id,
+            currentUser.id,
+            currentUser.id
+          )
+          .first<{ total_refs: number }>();
+
+        if ((refCheck?.total_refs ?? 0) === 0) {
+          await env.DB.batch([
+            env.DB.prepare('DELETE FROM group_members WHERE user_id = ?').bind(currentUser.id),
+            env.DB.prepare('DELETE FROM users WHERE id = ?').bind(currentUser.id),
+          ]);
+        } else {
+          await env.DB.prepare(
+            "UPDATE users SET name = 'Deleted User', email = ?, password_hash = 'DELETED' WHERE id = ?"
+          )
+            .bind(`deleted_${currentUser.id}@removed.local`, currentUser.id)
+            .run();
+        }
+
+        return json({ deleted: true });
       }
 
       // ---- SUMMARY & GROUPS ----

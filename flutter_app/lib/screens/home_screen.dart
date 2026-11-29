@@ -174,6 +174,75 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  Future<void> _confirmDeleteAccount() async {
+    final confirmCtrl = TextEditingController();
+    bool busy = false;
+    String? err;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Delete Account?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Your login access and personal profile details will be permanently removed. Shared group expenses stay anonymized so friends’ balances remain accurate.',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: confirmCtrl,
+                textCapitalization: TextCapitalization.characters,
+                decoration: const InputDecoration(
+                  labelText: 'Type DELETE to confirm',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              if (err != null) ...[
+                const SizedBox(height: 8),
+                Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      if (confirmCtrl.text.trim().toUpperCase() != 'DELETE') {
+                        setDialogState(() => err = 'Please type DELETE to confirm.');
+                        return;
+                      }
+                      setDialogState(() {
+                        busy = true;
+                        err = null;
+                      });
+                      try {
+                        await ref.read(authProvider.notifier).deleteAccount();
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      } catch (e) {
+                        setDialogState(() {
+                          busy = false;
+                          err = e.toString();
+                        });
+                      }
+                    },
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE11D48)),
+              child: Text(busy ? 'Deleting...' : 'Delete Permanently'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _openGlobalAddExpense(List<GroupSummary> groups, AppUser? user) async {
     if (user == null) return;
     if (groups.isEmpty) {
@@ -1450,18 +1519,43 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     width: 38,
                     height: 38,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFF1F2),
+                      color: AppPalette.slate100,
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: const Icon(Icons.logout_rounded, size: 20, color: Color(0xFFE11D48)),
+                    child: const Icon(Icons.logout_rounded, size: 20, color: AppPalette.slate600),
                   ),
                   title: const Text(
                     'Log Out',
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
+                      color: AppPalette.slate800,
+                    ),
+                  ),
+                ),
+                const Divider(height: 1, color: AppPalette.slate100),
+                ListTile(
+                  onTap: _confirmDeleteAccount,
+                  leading: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF1F2),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.delete_forever_rounded, size: 20, color: Color(0xFFE11D48)),
+                  ),
+                  title: const Text(
+                    'Delete Account',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
                       color: Color(0xFFE11D48),
                     ),
+                  ),
+                  subtitle: const Text(
+                    'Remove your profile and login access',
+                    style: TextStyle(fontSize: 11, color: AppPalette.slate400),
                   ),
                 ),
               ],

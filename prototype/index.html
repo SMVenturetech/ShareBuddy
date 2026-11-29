@@ -452,7 +452,8 @@
               </div>
             </div>
           </div>
-          <button class="btn-outline" style="color:var(--rose-700);" onclick="logout()">Log Out</button>
+          <button class="btn-outline" onclick="logout()">Log Out</button>
+          <button class="btn-outline" style="color:var(--rose-700);" onclick="deleteAccountPrompt()">Delete Account</button>
         </div>
       `;
     }
@@ -466,7 +467,10 @@
           <div style="background:linear-gradient(135deg,#059669,#0f766e); color:white; padding:22px 20px; border-bottom-left-radius:28px; border-bottom-right-radius:28px;">
             <div class="row-between" style="margin-bottom:14px;">
               <button class="btn-dark" onclick="state.activeGroupId=null; render();">← Back</button>
-              <span style="font-size:12px; font-weight:700;">Code: ${esc(d.group.inviteCode)}</span>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <button class="btn-dark" onclick="exportGroupCsv()">⬇ CSV</button>
+                <span style="font-size:12px; font-weight:700;">Code: ${esc(d.group.inviteCode)}</span>
+              </div>
             </div>
             <div style="font-size:20px; font-weight:800;">${esc(d.group.name)}</div>
             <div style="font-size:12px; opacity:0.85; margin-top:4px;">${d.members.length} members</div>
@@ -506,6 +510,35 @@
                   </div>
                 `).join('')}
               </div>
+              ${(() => {
+                if (!d.expenses.length) return '';
+                const byCat = {};
+                let total = 0;
+                d.expenses.forEach(e => { byCat[e.category || 'Other'] = (byCat[e.category || 'Other'] || 0) + e.amountCents; total += e.amountCents; });
+                const rows = Object.entries(byCat).sort((a,b) => b[1] - a[1]);
+                return `
+                  <div class="card stack-4">
+                    <div class="row-between">
+                      <strong style="font-size:13px;">Spending by Category</strong>
+                      <strong style="font-size:13px;">${fmtCents(total, cur)}</strong>
+                    </div>
+                    ${rows.map(([cat, cents]) => {
+                      const pct = total > 0 ? Math.round((cents / total) * 100) : 0;
+                      return `
+                        <div>
+                          <div class="row-between" style="font-size:12px; margin-bottom:4px;">
+                            <span>${esc(cat)}</span>
+                            <span>${pct}% • <strong>${fmtCents(cents, cur)}</strong></span>
+                          </div>
+                          <div style="height:6px; background:var(--slate-100); border-radius:999px; overflow:hidden;">
+                            <div style="width:${pct}%; height:100%; background:var(--emerald-600);"></div>
+                          </div>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                `;
+              })()}
             ` : `
               <div class="card">
                 <div style="font-weight:700;">Invite Code: ${esc(d.group.inviteCode)}</div>
@@ -678,6 +711,60 @@
       state.token = ''; state.user = null; state.groups = []; state.summary = null; state.activeGroupId = null;
       localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(USER_KEY);
       render();
+    };
+
+    window.deleteAccountPrompt = async () => {
+      const typed = window.prompt('Type DELETE to permanently delete your XpenseSplit account:');
+      if (!typed || typed.trim().toUpperCase() !== 'DELETE') return;
+      try {
+        await api('/api/auth/me', { method: 'DELETE' });
+        logout();
+        showToast('Account deleted.');
+      } catch (e) { showToast(e.message); }
+    };
+
+    window.exportGroupCsv = () => {
+      const d = state.groupDetail;
+      if (!d) return;
+      const cell = (v) => {
+        const s = String(v ?? '');
+        return /[,"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const fmt = (c) => (c / 100).toFixed(2);
+      const cur = d.group.currency;
+      const lines = [
+        ['Date', 'Description', 'Category', 'Cost', 'Currency', ...d.members.map(m => m.name)].map(cell).join(',')
+      ];
+      for (const e of d.expenses) {
+        const sp = Object.fromEntries((e.splits || []).map(x => [x.userId, x.shareCents]));
+        lines.push([
+          e.expenseDate || (e.createdAt || '').slice(0, 10),
+          e.description,
+          e.category,
+          fmt(e.amountCents),
+          cur,
+          ...d.members.map(m => fmt((e.paidBy === m.id ? e.amountCents : 0) - (sp[m.id] || 0)))
+        ].map(cell).join(','));
+      }
+      for (const s of d.settlements) {
+        lines.push([
+          (s.createdAt || '').slice(0, 10),
+          `${s.fromUserName} paid ${s.toUserName}`,
+          'Payment',
+          fmt(s.amountCents),
+          cur,
+          ...d.members.map(m => fmt((s.fromUserId === m.id ? s.amountCents : 0) - (s.toUserId === m.id ? s.amountCents : 0)))
+        ].map(cell).join(','));
+      }
+      const bMap = Object.fromEntries(d.balances.map(b => [b.userId, b.netCents]));
+      lines.push(['', 'Total balance', '', '', cur, ...d.members.map(m => fmt(bMap[m.id] || 0))].map(cell).join(','));
+      const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${d.group.name.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'xpensesplit'}_export.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
     };
 
     window.openForgotModal = () => {
