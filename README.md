@@ -47,6 +47,8 @@ In **GitHub (`SMVenturetech/ShareBuddy`) → Settings → Secrets and variables 
 1. `CLOUDFLARE_ACCOUNT_ID` — your 32-character Cloudflare Account ID.
 2. `CLOUDFLARE_API_TOKEN` — Cloudflare API token with **Workers Scripts: Edit** and **D1: Edit** permissions.
 3. `JWT_SECRET` — any strong 32+ character random string for signing login tokens.
+4. `RESEND_API_KEY` *(optional, required for Forgot Password OTP emails)* — Resend API key from [resend.com](https://resend.com).
+5. `RESEND_FROM` *(optional)* — custom verified sender address (defaults to `XpenseSplit <onboarding@resend.dev>`).
 
 Then go to **Actions → Deploy ShareBuddy Cloudflare Backend → Run workflow**.
 The workflow deploys the live API at `https://sharebuddy-api.sanumpzha.workers.dev`.

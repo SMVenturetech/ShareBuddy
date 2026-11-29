@@ -96,6 +96,34 @@ async function getHmacKey(secret: string): Promise<CryptoKey> {
   );
 }
 
+export function generateOtpCode(): string {
+  const limit = 4_294_000_000; // Largest multiple of 1,000,000 <= 2^32
+  const buf = new Uint32Array(1);
+  let value = 0;
+  do {
+    crypto.getRandomValues(buf);
+    value = buf[0];
+  } while (value >= limit);
+  return String(value % 1_000_000).padStart(6, '0');
+}
+
+export async function hashResetOtp(email: string, otp: string, secret: string): Promise<string> {
+  const key = await getHmacKey(secret);
+  const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(`${email.trim().toLowerCase()}:${otp.trim()}`));
+  return bytesToHex(new Uint8Array(sig));
+}
+
+export async function verifyResetOtp(
+  email: string,
+  otp: string,
+  expectedHex: string,
+  secret: string
+): Promise<boolean> {
+  if (!expectedHex || expectedHex.length % 2 !== 0) return false;
+  const actualHex = await hashResetOtp(email, otp, secret);
+  return constantTimeEqual(hexToBytes(actualHex), hexToBytes(expectedHex));
+}
+
 export interface JwtPayload {
   sub: string;
   email: string;

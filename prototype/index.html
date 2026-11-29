@@ -284,6 +284,7 @@
               ${reg ? `<input class="field-input" id="authName" required placeholder="Full Name" />` : ''}
               <input class="field-input" id="authEmail" type="email" required placeholder="Email Address" />
               <input class="field-input" id="authPass" type="password" required placeholder="Password (min 6 chars)" />
+              ${!reg ? `<div style="text-align:right;"><button type="button" style="background:none; border:none; color:var(--emerald-600); font-size:12px; font-weight:700; cursor:pointer;" onclick="openForgotModal()">Forgot password?</button></div>` : ''}
               ${state.authError ? `<div class="error-box">${esc(state.authError)}</div>` : ''}
               <button class="btn-emerald" type="submit">${reg ? 'Create Account' : 'Log In'}</button>
             </form>
@@ -495,6 +496,32 @@
     function renderModal() {
       const m = state.modal;
       if (!m) return '';
+      if (m.type === 'forgotPassword') {
+        return `
+          <div class="sheet-backdrop">
+            <div class="sheet">
+              <div class="sheet-head"><strong>Reset Password</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
+              <div class="sheet-body stack-4">
+                <div style="font-size:13px; color:var(--slate-500);">
+                  ${m.sent ? 'Enter the 6-digit code sent to your email and choose a new password.' : 'Enter your account email and we will send a 6-digit verification code.'}
+                </div>
+                <input class="field-input" id="mFpEmail" type="email" placeholder="Email Address" value="${esc(m.email || '')}" ${m.sent ? 'disabled' : ''} />
+                ${m.sent ? `
+                  <input class="field-input" id="mFpOtp" maxlength="6" placeholder="6-Digit Reset Code" />
+                  <input class="field-input" id="mFpPass" type="password" placeholder="New Password (min 6 chars)" />
+                ` : ''}
+                ${m.info ? `<div style="background:var(--emerald-50); color:var(--emerald-700); padding:10px 12px; border-radius:12px; font-size:12px; font-weight:600;">${esc(m.info)}</div>` : ''}
+                ${m.error ? `<div class="error-box">${esc(m.error)}</div>` : ''}
+                ${m.sent
+                  ? `<button class="btn-emerald" onclick="submitResetPassword()">Update Password</button>
+                     <button class="btn-outline" onclick="state.modal={type:'forgotPassword', email:state.modal.email, sent:false}; render();">Change email / Resend</button>`
+                  : `<button class="btn-emerald" onclick="sendResetCode()">Send Reset Code</button>`
+                }
+              </div>
+            </div>
+          </div>
+        `;
+      }
       if (m.type === 'createGroup') {
         return `
           <div class="sheet-backdrop">
@@ -575,6 +602,45 @@
       state.token = ''; state.user = null; state.groups = []; state.summary = null; state.activeGroupId = null;
       localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(USER_KEY);
       render();
+    };
+
+    window.openForgotModal = () => {
+      const emailEl = document.getElementById('authEmail');
+      state.modal = { type: 'forgotPassword', email: emailEl ? emailEl.value.trim() : '', sent: false, error: '', info: '' };
+      render();
+    };
+
+    window.sendResetCode = async () => {
+      const emailEl = document.getElementById('mFpEmail');
+      const email = emailEl ? emailEl.value.trim() : (state.modal.email || '');
+      try {
+        const res = await api('/api/auth/forgot-password', {
+          method: 'POST',
+          body: JSON.stringify({ email })
+        });
+        state.modal = { type: 'forgotPassword', email, sent: true, info: res.message, error: '' };
+        render();
+      } catch (e) {
+        state.modal = { ...state.modal, email, error: e.message, info: '' };
+        render();
+      }
+    };
+
+    window.submitResetPassword = async () => {
+      const email = state.modal.email || '';
+      const otp = document.getElementById('mFpOtp').value.trim();
+      const newPassword = document.getElementById('mFpPass').value;
+      try {
+        const res = await api('/api/auth/reset-password', {
+          method: 'POST',
+          body: JSON.stringify({ email, otp, newPassword })
+        });
+        state.modal = null;
+        showToast(res.message || 'Password updated!');
+      } catch (e) {
+        state.modal = { ...state.modal, error: e.message };
+        render();
+      }
     };
 
     window.createGroup = async () => {

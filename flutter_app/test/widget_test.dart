@@ -11,5 +11,6 @@ void main() {
 
     expect(find.text('XpenseSplit'), findsOneWidget);
     expect(find.text('Log In'), findsWidgets);
+    expect(find.text('Forgot password?'), findsOneWidget);
   });
 }

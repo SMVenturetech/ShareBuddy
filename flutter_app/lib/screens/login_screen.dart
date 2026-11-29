@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../services/api_client.dart';
 import '../state/app_providers.dart';
 import '../utils/ui_helpers.dart';
 
@@ -39,6 +40,29 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     if (ok && mounted) {
       ref.invalidate(groupsProvider);
       ref.invalidate(summaryProvider);
+    }
+  }
+
+  Future<void> _openForgotPasswordSheet() async {
+    final resetEmail = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _ForgotPasswordSheet(
+        api: ref.read(apiClientProvider),
+        initialEmail: _emailCtrl.text.trim(),
+      ),
+    );
+    if (resetEmail != null && mounted) {
+      _emailCtrl.text = resetEmail;
+      _passwordCtrl.clear();
+      ref.read(authProvider.notifier).clearError();
+      setState(() => _isRegister = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Password updated. You can now log in with your new password.'),
+        ),
+      );
     }
   }
 
@@ -275,6 +299,26 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   return null;
                                 },
                               ),
+                              if (!_isRegister)
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton(
+                                    onPressed: auth.busy ? null : _openForgotPasswordSheet,
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: AppPalette.emerald600,
+                                      padding: const EdgeInsets.only(top: 6, right: 4),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    child: const Text(
+                                      'Forgot password?',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
                             ],
                           ),
                         ),
@@ -333,6 +377,285 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ForgotPasswordSheet extends StatefulWidget {
+  final ApiClient api;
+  final String initialEmail;
+
+  const _ForgotPasswordSheet({
+    required this.api,
+    required this.initialEmail,
+  });
+
+  @override
+  State<_ForgotPasswordSheet> createState() => _ForgotPasswordSheetState();
+}
+
+class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
+  final _emailCtrl = TextEditingController();
+  final _otpCtrl = TextEditingController();
+  final _newPassCtrl = TextEditingController();
+
+  bool _codeSent = false;
+  bool _busy = false;
+  bool _obscurePassword = true;
+  String? _error;
+  String? _info;
+
+  @override
+  void initState() {
+    super.initState();
+    _emailCtrl.text = widget.initialEmail;
+  }
+
+  @override
+  void dispose() {
+    _emailCtrl.dispose();
+    _otpCtrl.dispose();
+    _newPassCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sendCode() async {
+    final email = _emailCtrl.text.trim();
+    if (!email.contains('@')) {
+      setState(() => _error = 'Please enter a valid email address.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _info = null;
+    });
+    try {
+      final msg = await widget.api.requestPasswordReset(email: email);
+      if (!mounted) return;
+      setState(() {
+        _codeSent = true;
+        _info = msg;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _submitReset() async {
+    final email = _emailCtrl.text.trim();
+    final otp = _otpCtrl.text.trim();
+    final newPass = _newPassCtrl.text;
+
+    if (!RegExp(r'^\d{6}$').hasMatch(otp)) {
+      setState(() => _error = 'Please enter the 6-digit reset code.');
+      return;
+    }
+    if (newPass.length < 6) {
+      setState(() => _error = 'New password must be at least 6 characters.');
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.api.resetPassword(email: email, otp: otp, newPassword: newPass);
+      if (!mounted) return;
+      Navigator.of(context).pop(email);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return Container(
+      padding: EdgeInsets.fromLTRB(20, 14, 20, bottomInset + 24),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Reset Password',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: AppPalette.slate900,
+                  ),
+                ),
+              ),
+              IconButton(
+                onPressed: _busy ? null : () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close_rounded),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _codeSent
+                ? 'Enter the 6-digit code sent to your email and choose a new password.'
+                : 'Enter your account email and we will send a 6-digit verification code.',
+            style: const TextStyle(fontSize: 13, color: AppPalette.slate500),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _emailCtrl,
+            enabled: !_codeSent && !_busy,
+            keyboardType: TextInputType.emailAddress,
+            decoration: InputDecoration(
+              labelText: 'Email Address',
+              prefixIcon: const Icon(Icons.email_outlined),
+              filled: true,
+              fillColor: AppPalette.slate50,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+                borderSide: const BorderSide(color: AppPalette.slate200),
+              ),
+            ),
+          ),
+          if (_codeSent) ...[
+            const SizedBox(height: 12),
+            TextField(
+              controller: _otpCtrl,
+              enabled: !_busy,
+              keyboardType: TextInputType.number,
+              maxLength: 6,
+              decoration: InputDecoration(
+                labelText: '6-Digit Reset Code',
+                counterText: '',
+                prefixIcon: const Icon(Icons.pin_outlined),
+                filled: true,
+                fillColor: AppPalette.slate50,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: const BorderSide(color: AppPalette.slate200),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _newPassCtrl,
+              enabled: !_busy,
+              obscureText: _obscurePassword,
+              decoration: InputDecoration(
+                labelText: 'New Password (min 6 chars)',
+                prefixIcon: const Icon(Icons.lock_reset_rounded),
+                filled: true,
+                fillColor: AppPalette.slate50,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: const BorderSide(color: AppPalette.slate200),
+                ),
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _obscurePassword
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                  ),
+                  onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                ),
+              ),
+            ),
+          ],
+          if (_info != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppPalette.emerald50,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                _info!,
+                style: const TextStyle(
+                  color: AppPalette.emerald700,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF1F2),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFECDD3)),
+              ),
+              child: Text(
+                _error!,
+                style: const TextStyle(
+                  color: Color(0xFFBE123C),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: _busy ? null : (_codeSent ? _submitReset : _sendCode),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppPalette.emerald600,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 15),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            ),
+            child: _busy
+                ? const SizedBox(
+                    height: 20,
+                    width: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
+                : Text(
+                    _codeSent ? 'Update Password' : 'Send Reset Code',
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
+          ),
+          if (_codeSent)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() {
+                              _codeSent = false;
+                              _error = null;
+                              _info = null;
+                            }),
+                    child: const Text('Change email'),
+                  ),
+                  TextButton(
+                    onPressed: _busy ? null : _sendCode,
+                    child: const Text('Resend code'),
+                  ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }

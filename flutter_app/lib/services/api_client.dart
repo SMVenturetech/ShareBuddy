@@ -127,6 +127,32 @@ class ApiClient {
     return AppUser.fromJson(data['user'] as Map<String, dynamic>);
   }
 
+  Future<String> requestPasswordReset({required String email}) async {
+    final data = await _request(
+      'POST',
+      '/api/auth/forgot-password',
+      authenticated: false,
+      body: {'email': email},
+    );
+    return (data['message'] as String?) ??
+        'If an account exists for that email, a 6-digit reset code has been sent.';
+  }
+
+  Future<String> resetPassword({
+    required String email,
+    required String otp,
+    required String newPassword,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/api/auth/reset-password',
+      authenticated: false,
+      body: {'email': email, 'otp': otp, 'newPassword': newPassword},
+    );
+    return (data['message'] as String?) ??
+        'Password updated. You can now log in with your new password.';
+  }
+
   Future<OverallSummary> fetchSummary() async {
     final data = await _request('GET', '/api/summary');
     return OverallSummary.fromJson(data);

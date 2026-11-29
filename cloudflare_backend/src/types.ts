@@ -1,6 +1,19 @@
 export interface Env {
   DB: D1Database;
   JWT_SECRET: string;
+  RESEND_API_KEY?: string;
+  RESEND_FROM?: string;
+}
+
+export interface PasswordResetRow {
+  id: string;
+  user_id: string;
+  email: string;
+  otp_hash: string;
+  expires_at: string;
+  attempts: number;
+  used_at: string | null;
+  created_at: string;
 }
 
 export interface UserRow {

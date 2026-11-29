@@ -1,10 +1,19 @@
-import { hashPassword, signJwt, verifyJwt, verifyPassword } from './auth';
+import {
+  generateOtpCode,
+  hashPassword,
+  hashResetOtp,
+  signJwt,
+  verifyJwt,
+  verifyPassword,
+  verifyResetOtp,
+} from './auth';
 import { computeMemberBalances, simplifyDebts } from './balances';
 import {
   Env,
   ExpenseRow,
   ExpenseSplitRow,
   GroupRow,
+  PasswordResetRow,
   PublicUser,
   SettlementRow,
   UserRow,
@@ -42,6 +51,55 @@ function generateInviteCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const bytes = crypto.getRandomValues(new Uint8Array(6));
   return Array.from(bytes, (b) => chars[b % chars.length]).join('');
+}
+
+function escapeHtml(input: string): string {
+  return input
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+async function sendPasswordResetEmail(
+  env: Env,
+  toEmail: string,
+  userName: string,
+  otp: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!env.RESEND_API_KEY) {
+    return {
+      ok: false,
+      error:
+        'Password reset email is not configured on the server yet. Add RESEND_API_KEY in GitHub Secrets and re-run Deploy Cloudflare Backend.',
+    };
+  }
+
+  const from = env.RESEND_FROM?.trim() || 'XpenseSplit <onboarding@resend.dev>';
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from,
+      to: [toEmail],
+      subject: 'Your XpenseSplit password reset code',
+      text: `Hi ${userName},\n\nUse this 6-digit code to reset your XpenseSplit password: ${otp}\n\nThis code expires in 15 minutes. If you did not request a password reset, you can ignore this email.`,
+      html: `<p>Hi ${escapeHtml(userName)},</p><p>Use this 6-digit code to reset your <strong>XpenseSplit</strong> password:</p><p style="font-size:24px;font-weight:700;letter-spacing:4px;">${otp}</p><p>This code expires in 15 minutes. If you did not request a password reset, you can ignore this email.</p>`,
+    }),
+  });
+
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    return {
+      ok: false,
+      error: `Failed to send reset email (${res.status}). ${detail}`.trim(),
+    };
+  }
+  return { ok: true };
 }
 
 async function authenticate(request: Request, env: Env): Promise<PublicUser | null> {
@@ -241,6 +299,118 @@ export default {
         const user: PublicUser = { id: userRow.id, name: userRow.name, email: userRow.email };
         const token = await signJwt(user, env.JWT_SECRET);
         return json({ token, user });
+      }
+
+      if (method === 'POST' && path === '/api/auth/forgot-password') {
+        const body = await readBody<{ email?: string }>(request);
+        const email = body?.email?.trim().toLowerCase() ?? '';
+        if (!email.includes('@')) {
+          return errorJson('Please provide a valid email address.');
+        }
+
+        if (!env.RESEND_API_KEY) {
+          return errorJson(
+            'Password reset email is not configured on the server yet. Add RESEND_API_KEY in GitHub Secrets and re-run Deploy Cloudflare Backend.',
+            503
+          );
+        }
+
+        const userRow = await env.DB.prepare('SELECT id, name, email FROM users WHERE email = ?')
+          .bind(email)
+          .first<PublicUser>();
+
+        if (userRow) {
+          const now = new Date().toISOString();
+          const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+          const resetId = crypto.randomUUID();
+          const otp = generateOtpCode();
+          const otpHash = await hashResetOtp(email, otp, env.JWT_SECRET);
+
+          await env.DB.batch([
+            env.DB.prepare(
+              'UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL'
+            ).bind(now, userRow.id),
+            env.DB.prepare(
+              'INSERT INTO password_resets (id, user_id, email, otp_hash, expires_at, attempts, used_at, created_at) VALUES (?, ?, ?, ?, ?, 0, NULL, ?)'
+            ).bind(resetId, userRow.id, email, otpHash, expiresAt, now),
+          ]);
+
+          const sent = await sendPasswordResetEmail(env, userRow.email, userRow.name, otp);
+          if (!sent.ok) {
+            await env.DB.prepare('DELETE FROM password_resets WHERE id = ?').bind(resetId).run();
+            return errorJson(sent.error ?? 'Failed to send reset email.', 502);
+          }
+        }
+
+        return json({
+          ok: true,
+          message: 'If an account exists for that email, a 6-digit reset code has been sent.',
+        });
+      }
+
+      if (method === 'POST' && path === '/api/auth/reset-password') {
+        const body = await readBody<{ email?: string; otp?: string; newPassword?: string }>(
+          request
+        );
+        const email = body?.email?.trim().toLowerCase() ?? '';
+        const otp = body?.otp?.trim() ?? '';
+        const newPassword = body?.newPassword ?? '';
+
+        if (!email.includes('@')) {
+          return errorJson('Please provide a valid email address.');
+        }
+        if (!/^\d{6}$/.test(otp)) {
+          return errorJson('Please enter the 6-digit reset code.');
+        }
+        if (newPassword.length < 6) {
+          return errorJson('New password must be at least 6 characters.');
+        }
+
+        const resetRow = await env.DB.prepare(
+          `SELECT * FROM password_resets
+           WHERE email = ? AND used_at IS NULL
+           ORDER BY created_at DESC
+           LIMIT 1`
+        )
+          .bind(email)
+          .first<PasswordResetRow>();
+
+        if (!resetRow || new Date(resetRow.expires_at).getTime() <= Date.now()) {
+          return errorJson('Invalid or expired reset code. Please request a new one.', 400);
+        }
+
+        if (resetRow.attempts >= 5) {
+          return errorJson(
+            'Too many invalid attempts. Please request a new reset code.',
+            429
+          );
+        }
+
+        const validOtp = await verifyResetOtp(email, otp, resetRow.otp_hash, env.JWT_SECRET);
+        if (!validOtp) {
+          await env.DB.prepare('UPDATE password_resets SET attempts = attempts + 1 WHERE id = ?')
+            .bind(resetRow.id)
+            .run();
+          return errorJson('Invalid or expired reset code.', 400);
+        }
+
+        const now = new Date().toISOString();
+        const passwordHash = await hashPassword(newPassword);
+        await env.DB.batch([
+          env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(
+            passwordHash,
+            resetRow.user_id
+          ),
+          env.DB.prepare('UPDATE password_resets SET used_at = ? WHERE id = ?').bind(
+            now,
+            resetRow.id
+          ),
+        ]);
+
+        return json({
+          ok: true,
+          message: 'Password updated. You can now log in with your new password.',
+        });
       }
 
       // All routes below require authentication
