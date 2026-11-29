@@ -5,11 +5,14 @@ on:
     branches: [ main, master ]
     paths:
       - 'flutter_app/**'
+      - '.github/workflows/build_apk.yml'
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout Code
@@ -81,3 +84,15 @@ jobs:
         with:
           name: XpenseSplit-release-aab
           path: flutter_app/build/app/outputs/bundle/release/app-release.aab
+
+      - name: Publish Latest Test APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp flutter_app/build/app/outputs/flutter-apk/app-release.apk XpenseSplit-latest.apk
+          if gh release view latest-test >/dev/null 2>&1; then
+            gh release upload latest-test XpenseSplit-latest.apk --clobber
+            gh release edit latest-test --title "XpenseSplit Latest Test Build (#${{ github.run_number }})" --notes "Latest test APK from commit ${GITHUB_SHA::7}."
+          else
+            gh release create latest-test XpenseSplit-latest.apk --prerelease --title "XpenseSplit Latest Test Build (#${{ github.run_number }})" --notes "Latest test APK from commit ${GITHUB_SHA::7}."
+          fi
