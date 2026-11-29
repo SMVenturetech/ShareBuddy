@@ -10,6 +10,7 @@ class AddExpenseScreen extends ConsumerStatefulWidget {
   final String initialGroupId;
   final String currentUserId;
   final GroupDetail? preloadedDetail;
+  final ExpenseItem? existingExpense;
 
   const AddExpenseScreen({
     super.key,
@@ -17,6 +18,7 @@ class AddExpenseScreen extends ConsumerStatefulWidget {
     required this.initialGroupId,
     required this.currentUserId,
     this.preloadedDetail,
+    this.existingExpense,
   });
 
   @override
@@ -38,10 +40,22 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
   final Map<String, TextEditingController> _exactCtrls = {};
   final Map<String, TextEditingController> _percentCtrls = {};
 
+  bool get _isEditing => widget.existingExpense != null;
+
   @override
   void initState() {
     super.initState();
-    _groupId = widget.initialGroupId;
+    final existing = widget.existingExpense;
+    if (existing != null) {
+      _groupId = existing.groupId;
+      _descCtrl.text = existing.description;
+      _amountCtrl.text = (existing.amountCents / 100.0).toStringAsFixed(2);
+      _splitType = existing.splitType;
+      final resolvedCat = categoryVisualFor(existing.category).id;
+      _category = resolvedCat == 'settlement' ? 'Other' : resolvedCat;
+    } else {
+      _groupId = widget.initialGroupId;
+    }
     if (widget.preloadedDetail != null && widget.preloadedDetail!.group.id == _groupId) {
       _seedMembers(widget.preloadedDetail!);
     }
@@ -64,6 +78,35 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
     if (_seededForGroupId == detail.group.id) return;
     _seededForGroupId = detail.group.id;
     final members = detail.members;
+    final existing = widget.existingExpense;
+
+    if (existing != null && existing.groupId == detail.group.id) {
+      final hasPayer = members.any((m) => m.id == existing.paidBy);
+      _paidBy = hasPayer ? existing.paidBy : members.first.id;
+      final splitMap = {for (final s in existing.splits) s.userId: s.shareCents};
+      final included = splitMap.entries.where((e) => e.value > 0).map((e) => e.key).toSet();
+      _includedUserIds = included.isNotEmpty ? included : members.map((m) => m.id).toSet();
+
+      for (final c in _exactCtrls.values) {
+        c.dispose();
+      }
+      for (final c in _percentCtrls.values) {
+        c.dispose();
+      }
+      _exactCtrls.clear();
+      _percentCtrls.clear();
+
+      for (final m in members) {
+        final cents = splitMap[m.id] ?? 0;
+        _exactCtrls[m.id] = TextEditingController(
+          text: cents > 0 ? (cents / 100.0).toStringAsFixed(2) : '0',
+        );
+        final pct = existing.amountCents > 0 ? (cents * 100.0 / existing.amountCents) : 0.0;
+        _percentCtrls[m.id] = TextEditingController(text: pct.toStringAsFixed(1));
+      }
+      return;
+    }
+
     final hasCurrent = members.any((m) => m.id == widget.currentUserId);
     _paidBy = hasCurrent ? widget.currentUserId : members.first.id;
     _includedUserIds = members.map((m) => m.id).toSet();
@@ -163,18 +206,37 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
     });
 
     try {
-      await ref.read(apiClientProvider).createExpense(
-            groupId: detail.group.id,
-            description: description,
-            amountCents: totalCents,
-            paidBy: _paidBy ?? widget.currentUserId,
-            splitType: _splitType,
-            category: _category,
-            expenseDate: DateTime.now().toIso8601String().substring(0, 10),
-            splits: shareMap.entries
-                .map((e) => {'userId': e.key, 'shareCents': e.value})
-                .toList(),
-          );
+      final api = ref.read(apiClientProvider);
+      final splitsPayload = shareMap.entries
+          .map((e) => {'userId': e.key, 'shareCents': e.value})
+          .toList();
+      final existing = widget.existingExpense;
+      if (existing != null) {
+        await api.updateExpense(
+          groupId: detail.group.id,
+          expenseId: existing.id,
+          description: description,
+          amountCents: totalCents,
+          paidBy: _paidBy ?? widget.currentUserId,
+          splitType: _splitType,
+          category: _category,
+          expenseDate: existing.expenseDate.isNotEmpty
+              ? existing.expenseDate
+              : DateTime.now().toIso8601String().substring(0, 10),
+          splits: splitsPayload,
+        );
+      } else {
+        await api.createExpense(
+          groupId: detail.group.id,
+          description: description,
+          amountCents: totalCents,
+          paidBy: _paidBy ?? widget.currentUserId,
+          splitType: _splitType,
+          category: _category,
+          expenseDate: DateTime.now().toIso8601String().substring(0, 10),
+          splits: splitsPayload,
+        );
+      }
 
       ref.invalidate(groupDetailProvider(detail.group.id));
       ref.invalidate(groupsProvider);
@@ -231,9 +293,9 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                       child: const Icon(Icons.close_rounded, color: AppPalette.slate600),
                     ),
                   ),
-                  const Text(
-                    'Add Expense',
-                    style: TextStyle(
+                  Text(
+                    _isEditing ? 'Edit Expense' : 'Add Expense',
+                    style: const TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
                       color: AppPalette.slate900,
@@ -463,14 +525,16 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                                               ),
                                             ))
                                         .toList(),
-                                    onChanged: (v) {
-                                      if (v != null && v != _groupId) {
-                                        setState(() {
-                                          _groupId = v;
-                                          _seededForGroupId = null;
-                                        });
-                                      }
-                                    },
+                                    onChanged: _isEditing
+                                        ? null
+                                        : (v) {
+                                            if (v != null && v != _groupId) {
+                                              setState(() {
+                                                _groupId = v;
+                                                _seededForGroupId = null;
+                                              });
+                                            }
+                                          },
                                   ),
                                 ],
                               ),
@@ -611,7 +675,9 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                           ),
                           child: Text(
-                            _saving ? 'Saving...' : 'Add Expense',
+                            _saving
+                                ? 'Saving...'
+                                : (_isEditing ? 'Save Changes' : 'Add Expense'),
                             style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                           ),
                         ),

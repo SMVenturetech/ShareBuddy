@@ -56,6 +56,11 @@ class ApiClient {
               .post(uri, headers: headers, body: jsonEncode(body ?? {}))
               .timeout(const Duration(seconds: 15));
           break;
+        case 'PUT':
+          response = await http
+              .put(uri, headers: headers, body: jsonEncode(body ?? {}))
+              .timeout(const Duration(seconds: 15));
+          break;
         case 'DELETE':
           response = await http.delete(uri, headers: headers).timeout(const Duration(seconds: 15));
           break;
@@ -193,6 +198,28 @@ class ApiClient {
     required List<Map<String, dynamic>> splits,
   }) async {
     await _request('POST', '/api/groups/$groupId/expenses', body: {
+      'description': description,
+      'amountCents': amountCents,
+      'paidBy': paidBy,
+      'splitType': splitType,
+      'category': category,
+      'expenseDate': expenseDate,
+      'splits': splits,
+    });
+  }
+
+  Future<void> updateExpense({
+    required String groupId,
+    required String expenseId,
+    required String description,
+    required int amountCents,
+    required String paidBy,
+    required String splitType,
+    required String category,
+    required String expenseDate,
+    required List<Map<String, dynamic>> splits,
+  }) async {
+    await _request('PUT', '/api/groups/$groupId/expenses/$expenseId', body: {
       'description': description,
       'amountCents': amountCents,
       'paidBy': paidBy,

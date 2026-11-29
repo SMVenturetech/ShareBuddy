@@ -190,6 +190,28 @@
     const WORKER_URL = 'https://sharebuddy-api.sanumpzha.workers.dev';
 
     const CURRENCY_SYMBOLS = { INR: '₹', USD: '$', EUR: '€', GBP: '£', AED: 'AED ' };
+    const CATEGORIES = [
+      { id: 'Food', label: 'Food & Drink' },
+      { id: 'Groceries', label: 'Groceries' },
+      { id: 'Fuel', label: 'Fuel & Gas' },
+      { id: 'Parking', label: 'Parking' },
+      { id: 'Toll', label: 'Toll & Transit' },
+      { id: 'Travel', label: 'Travel & Stay' },
+      { id: 'Entertainment', label: 'Entertainment' },
+      { id: 'Home', label: 'Utilities & Home' },
+      { id: 'Shopping', label: 'Shopping' },
+      { id: 'Other', label: 'Other' }
+    ];
+
+    function splitSummary(exp, members) {
+      if (!members || members.length === 0) return '';
+      const inc = new Set((exp.splits || []).filter(s => s.shareCents > 0).map(s => s.userId));
+      const excl = members.filter(m => !inc.has(m.id));
+      const mode = exp.splitType === 'exact' ? 'Exact' : (exp.splitType === 'percentage' ? 'Percentage' : 'Equally');
+      if (excl.length === 0) return `Split ${mode} (${inc.size}/${members.length})`;
+      const names = excl.length <= 2 ? excl.map(m => m.name.split(' ')[0]).join(', ') : `${excl[0].name.split(' ')[0]} +${excl.length - 1}`;
+      return `Split among ${inc.size}/${members.length} • Excl. ${names}`;
+    }
 
     function fmtCents(cents, currency = 'INR', signed = false) {
       const sym = CURRENCY_SYMBOLS[currency] || (currency + ' ');
@@ -457,15 +479,20 @@
             </div>
             ${state.groupTab === 'expenses' ? `
               <div class="list-card">
-                ${d.expenses.length === 0 ? `<div style="padding:24px; text-align:center; font-size:12px; color:var(--slate-400);">No expenses yet. Tap + below to add one.</div>` : d.expenses.map(e => `
-                  <div class="list-row">
+                ${d.expenses.length === 0 ? `<div style="padding:24px; text-align:center; font-size:12px; color:var(--slate-400);">No expenses yet. Tap + below to add one.</div>` : d.expenses.map(e => {
+                  const sum = splitSummary(e, d.members);
+                  const hasExcl = sum.includes('Excl.');
+                  return `
+                  <div class="list-row" style="cursor:pointer;" onclick="openExpenseDetail('${esc(e.id)}')">
                     <div>
                       <div style="font-size:14px; font-weight:600;">${esc(e.description)}</div>
                       <div style="font-size:12px; color:var(--slate-500);">${esc(e.paidByName)} paid ${fmtCents(e.amountCents, cur)}</div>
+                      ${sum ? `<div style="font-size:11px; font-weight:600; color:${hasExcl ? 'var(--amber-700)' : 'var(--slate-400)'}; margin-top:2px;">${esc(sum)}</div>` : ''}
                     </div>
                     <strong>${fmtCents(e.amountCents, cur)}</strong>
                   </div>
-                `).join('')}
+                `;
+                }).join('')}
               </div>
             ` : state.groupTab === 'balances' ? `
               <div class="list-card">
@@ -553,20 +580,69 @@
           </div>
         `;
       }
-      if (m.type === 'addExpense') {
+      if (m.type === 'expenseDetail') {
         const d = state.groupDetail;
-        if (!d) return '';
+        const exp = d && d.expenses.find(x => x.id === m.expenseId);
+        if (!d || !exp) return '';
+        const cur = d.group.currency;
+        const splitMap = Object.fromEntries((exp.splits || []).map(s => [s.userId, s.shareCents]));
         return `
           <div class="sheet-backdrop">
             <div class="sheet">
-              <div class="sheet-head"><strong>Add Expense</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
+              <div class="sheet-head"><strong>${esc(exp.description)}</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
               <div class="sheet-body stack-4">
-                <input class="field-input" id="mExpDesc" placeholder="What was this expense for?" />
-                <input class="field-input" id="mExpAmt" type="number" step="0.01" placeholder="Amount (${esc(d.group.currency)})" />
-                <select class="field-select" id="mExpPaidBy">
-                  ${d.members.map(mem => `<option value="${esc(mem.id)}" ${mem.id===state.user.id?'selected':''}>Paid by ${esc(mem.name)}</option>`).join('')}
+                <div class="card" style="background:var(--slate-50);">
+                  <div style="font-size:11px; font-weight:700; color:var(--slate-400);">PAID BY ${esc(exp.paidByName.toUpperCase())}</div>
+                  <div style="font-size:24px; font-weight:800; margin-top:2px;">${fmtCents(exp.amountCents, cur)}</div>
+                  <div style="font-size:12px; color:var(--slate-500); margin-top:4px;">${esc(exp.category)} • ${esc(splitSummary(exp, d.members))}</div>
+                </div>
+                <div class="list-card">
+                  ${d.members.map(mem => {
+                    const share = splitMap[mem.id] || 0;
+                    return `
+                      <div class="list-row">
+                        <span style="font-size:13px; font-weight:600; color:${share > 0 ? 'var(--slate-800)' : 'var(--slate-400)'};">${esc(mem.name)}${mem.id === exp.paidBy ? ' (Payer)' : ''}</span>
+                        <strong style="font-size:13px; color:${share > 0 ? 'var(--slate-900)' : 'var(--slate-400)'};">${share > 0 ? fmtCents(share, cur) : 'Excluded'}</strong>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 2fr; gap:10px;">
+                  <button class="btn-outline" style="color:var(--rose-700);" onclick="deleteExpenseById('${esc(exp.id)}')">Delete</button>
+                  <button class="btn-emerald" onclick="openEditExpense('${esc(exp.id)}')">Edit Expense</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+      if (m.type === 'addExpense') {
+        const d = state.groupDetail;
+        if (!d) return '';
+        const editing = Boolean(m.expenseId);
+        const included = m.included || d.members.map(mem => mem.id);
+        return `
+          <div class="sheet-backdrop">
+            <div class="sheet">
+              <div class="sheet-head"><strong>${editing ? 'Edit Expense' : 'Add Expense'}</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
+              <div class="sheet-body stack-4">
+                <input class="field-input" id="mExpDesc" placeholder="What was this expense for?" value="${esc(m.description || '')}" />
+                <input class="field-input" id="mExpAmt" type="number" step="0.01" placeholder="Amount (${esc(d.group.currency)})" value="${esc(m.amount || '')}" />
+                <select class="field-select" id="mExpCat">
+                  ${CATEGORIES.map(c => `<option value="${esc(c.id)}" ${(m.category || 'Food')===c.id?'selected':''}>${esc(c.label)}</option>`).join('')}
                 </select>
-                <button class="btn-emerald" onclick="saveExpense()">Save Expense (Equal Split)</button>
+                <select class="field-select" id="mExpPaidBy">
+                  ${d.members.map(mem => `<option value="${esc(mem.id)}" ${mem.id===(m.paidBy || state.user.id)?'selected':''}>Paid by ${esc(mem.name)}</option>`).join('')}
+                </select>
+                <div class="list-card">
+                  ${d.members.map(mem => `
+                    <label class="list-row" style="cursor:pointer;">
+                      <span style="font-size:13px; font-weight:600;">${esc(mem.name)}</span>
+                      <input type="checkbox" class="mExpMember" value="${esc(mem.id)}" ${included.includes(mem.id)?'checked':''} />
+                    </label>
+                  `).join('')}
+                </div>
+                <button class="btn-emerald" onclick="saveExpense()">${editing ? 'Save Changes' : 'Save Expense (Equal Split)'}</button>
               </div>
             </div>
           </div>
@@ -676,35 +752,73 @@
       if (!state.groupDetail || state.groupDetail.group.id !== gid) {
         state.groupDetail = await api('/api/groups/' + gid);
       }
-      state.modal = { type: 'addExpense' };
+      state.modal = { type: 'addExpense', category: 'Food', paidBy: state.user.id };
       render();
+    };
+
+    window.openExpenseDetail = (expenseId) => {
+      state.modal = { type: 'expenseDetail', expenseId };
+      render();
+    };
+
+    window.openEditExpense = (expenseId) => {
+      const d = state.groupDetail;
+      const exp = d && d.expenses.find(x => x.id === expenseId);
+      if (!exp) return;
+      state.modal = {
+        type: 'addExpense',
+        expenseId: exp.id,
+        description: exp.description,
+        amount: (exp.amountCents / 100).toFixed(2),
+        category: exp.category,
+        paidBy: exp.paidBy,
+        expenseDate: exp.expenseDate,
+        included: (exp.splits || []).filter(s => s.shareCents > 0).map(s => s.userId)
+      };
+      render();
+    };
+
+    window.deleteExpenseById = async (expenseId) => {
+      try {
+        const gid = state.groupDetail.group.id;
+        await api('/api/groups/' + gid + '/expenses/' + expenseId, { method: 'DELETE' });
+        state.modal = null;
+        await openGroup(gid);
+        await loadDashboard();
+        showToast('Expense deleted.');
+      } catch (e) { showToast(e.message); }
     };
 
     window.saveExpense = async () => {
       try {
         const d = state.groupDetail;
+        const m = state.modal || {};
         const description = document.getElementById('mExpDesc').value.trim();
         const amountCents = Math.round((parseFloat(document.getElementById('mExpAmt').value) || 0) * 100);
+        const category = document.getElementById('mExpCat').value;
         const paidBy = document.getElementById('mExpPaidBy').value;
-        const count = d.members.length;
+        const selectedIds = Array.from(document.querySelectorAll('.mExpMember:checked')).map(el => el.value);
+        if (selectedIds.length === 0) return showToast('Select at least one person to split with.');
+        const count = selectedIds.length;
         const base = Math.floor(amountCents / count);
         let rem = amountCents % count;
-        const splits = d.members.map(m => {
+        const splits = selectedIds.map(uid => {
           const shareCents = base + (rem > 0 ? 1 : 0);
           if (rem > 0) rem--;
-          return { userId: m.id, shareCents };
+          return { userId: uid, shareCents };
         });
-        await api('/api/groups/' + d.group.id + '/expenses', {
-          method: 'POST',
+        const isEdit = Boolean(m.expenseId);
+        await api('/api/groups/' + d.group.id + '/expenses' + (isEdit ? '/' + m.expenseId : ''), {
+          method: isEdit ? 'PUT' : 'POST',
           body: JSON.stringify({
             description, amountCents, paidBy, splitType: 'equal',
-            category: 'Other', expenseDate: new Date().toISOString().slice(0, 10), splits
+            category, expenseDate: m.expenseDate || new Date().toISOString().slice(0, 10), splits
           })
         });
         state.modal = null;
         await openGroup(d.group.id);
         await loadDashboard();
-        showToast('Expense added!');
+        showToast(isEdit ? 'Expense updated!' : 'Expense added!');
       } catch (e) { showToast(e.message); }
     };
 

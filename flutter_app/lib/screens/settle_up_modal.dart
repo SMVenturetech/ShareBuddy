@@ -24,8 +24,11 @@ Future<bool?> showSettleUpSheet({
   required String currentUserId,
   required List<GroupSummary> groups,
   required List<SettleUpTarget> targets,
+  List<AppUser>? allMembers,
   String? initialGroupId,
   String? initialTargetUserId,
+  String? initialFromUserId,
+  String? initialToUserId,
   int? suggestedCents,
 }) {
   return showModalBottomSheet<bool>(
@@ -36,8 +39,11 @@ Future<bool?> showSettleUpSheet({
       currentUserId: currentUserId,
       groups: groups,
       targets: targets,
+      allMembers: allMembers,
       initialGroupId: initialGroupId,
       initialTargetUserId: initialTargetUserId,
+      initialFromUserId: initialFromUserId,
+      initialToUserId: initialToUserId,
       suggestedCents: suggestedCents,
     ),
   );
@@ -47,16 +53,22 @@ class _SettleUpSheet extends ConsumerStatefulWidget {
   final String currentUserId;
   final List<GroupSummary> groups;
   final List<SettleUpTarget> targets;
+  final List<AppUser>? allMembers;
   final String? initialGroupId;
   final String? initialTargetUserId;
+  final String? initialFromUserId;
+  final String? initialToUserId;
   final int? suggestedCents;
 
   const _SettleUpSheet({
     required this.currentUserId,
     required this.groups,
     required this.targets,
+    this.allMembers,
     this.initialGroupId,
     this.initialTargetUserId,
+    this.initialFromUserId,
+    this.initialToUserId,
     this.suggestedCents,
   });
 
@@ -68,6 +80,9 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
   late String _selectedUserId;
   late String _groupId;
   late bool _youPay;
+  late bool _isThirdPartyPair;
+  String? _fromUserId;
+  String? _toUserId;
   late TextEditingController _amountCtrl;
   final _noteCtrl = TextEditingController();
   bool _saving = false;
@@ -77,6 +92,15 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
   void initState() {
     super.initState();
     _groupId = widget.initialGroupId ?? widget.groups.first.id;
+    _isThirdPartyPair = widget.allMembers != null &&
+        widget.allMembers!.length >= 2 &&
+        widget.initialFromUserId != null &&
+        widget.initialToUserId != null &&
+        widget.initialFromUserId != widget.currentUserId &&
+        widget.initialToUserId != widget.currentUserId;
+    _fromUserId = widget.initialFromUserId;
+    _toUserId = widget.initialToUserId;
+
     final defaultTarget = widget.targets.firstWhere(
       (t) => t.userId == widget.initialTargetUserId,
       orElse: () => widget.targets.firstWhere(
@@ -119,14 +143,21 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
       return;
     }
 
+    final fromUserId =
+        _isThirdPartyPair ? (_fromUserId ?? '') : (_youPay ? widget.currentUserId : _selectedUserId);
+    final toUserId =
+        _isThirdPartyPair ? (_toUserId ?? '') : (_youPay ? _selectedUserId : widget.currentUserId);
+    if (fromUserId.isEmpty || toUserId.isEmpty || fromUserId == toUserId) {
+      setState(() => _error = 'Payer and recipient must be different members.');
+      return;
+    }
+
     setState(() {
       _saving = true;
       _error = null;
     });
 
     try {
-      final fromUserId = _youPay ? widget.currentUserId : _selectedUserId;
-      final toUserId = _youPay ? _selectedUserId : widget.currentUserId;
       await ref.read(apiClientProvider).createSettlement(
             groupId: _groupId,
             fromUserId: fromUserId,
@@ -203,93 +234,182 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'Select Friend',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: AppPalette.slate600,
+                  if (_isThirdPartyPair && widget.allMembers != null) ...[
+                    const Text(
+                      'Settlement Between Members',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppPalette.slate600,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    height: 44,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: widget.targets.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 8),
-                      itemBuilder: (_, idx) {
-                        final item = widget.targets[idx];
-                        final active = item.userId == _selectedUserId;
-                        return InkWell(
-                          onTap: () => _selectFriend(item),
-                          borderRadius: BorderRadius.circular(16),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: active ? AppPalette.slate900 : AppPalette.slate50,
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                color: active ? AppPalette.slate900 : AppPalette.slate200,
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                CircleAvatar(
-                                  radius: 12,
-                                  backgroundColor: avatarColorFor(item.userId),
-                                  child: Text(
-                                    initialsOf(item.name),
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  item.shortName,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: active ? Colors.white : AppPalette.slate800,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: AppPalette.slate100,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Row(
+                    const SizedBox(height: 8),
+                    Row(
                       children: [
                         Expanded(
-                          child: _DirectionPill(
-                            label: 'You paid ${target.shortName}',
-                            active: _youPay,
-                            onTap: () => setState(() => _youPay = true),
+                          child: DropdownButtonFormField<String>(
+                            value: _fromUserId,
+                            isExpanded: true,
+                            decoration: InputDecoration(
+                              labelText: 'From',
+                              filled: true,
+                              fillColor: AppPalette.slate50,
+                              contentPadding:
+                                  const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: const BorderSide(color: AppPalette.slate200),
+                              ),
+                            ),
+                            items: widget.allMembers!
+                                .map((m) => DropdownMenuItem(
+                                      value: m.id,
+                                      child: Text(
+                                        m.id == widget.currentUserId ? 'You' : m.shortName,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 13),
+                                      ),
+                                    ))
+                                .toList(),
+                            onChanged: (v) => setState(() {
+                              _fromUserId = v;
+                              _error = null;
+                            }),
                           ),
                         ),
+                        IconButton(
+                          tooltip: 'Swap',
+                          onPressed: () => setState(() {
+                            final tmp = _fromUserId;
+                            _fromUserId = _toUserId;
+                            _toUserId = tmp;
+                            _error = null;
+                          }),
+                          icon: const Icon(Icons.swap_horiz_rounded, color: AppPalette.emerald600),
+                        ),
                         Expanded(
-                          child: _DirectionPill(
-                            label: '${target.shortName} paid you',
-                            active: !_youPay,
-                            onTap: () => setState(() => _youPay = false),
+                          child: DropdownButtonFormField<String>(
+                            value: _toUserId,
+                            isExpanded: true,
+                            decoration: InputDecoration(
+                              labelText: 'To',
+                              filled: true,
+                              fillColor: AppPalette.slate50,
+                              contentPadding:
+                                  const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: const BorderSide(color: AppPalette.slate200),
+                              ),
+                            ),
+                            items: widget.allMembers!
+                                .map((m) => DropdownMenuItem(
+                                      value: m.id,
+                                      child: Text(
+                                        m.id == widget.currentUserId ? 'You' : m.shortName,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 13),
+                                      ),
+                                    ))
+                                .toList(),
+                            onChanged: (v) => setState(() {
+                              _toUserId = v;
+                              _error = null;
+                            }),
                           ),
                         ),
                       ],
                     ),
-                  ),
-                  const SizedBox(height: 16),
+                    const SizedBox(height: 16),
+                  ] else ...[
+                    const Text(
+                      'Select Friend',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppPalette.slate600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 44,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: widget.targets.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        itemBuilder: (_, idx) {
+                          final item = widget.targets[idx];
+                          final active = item.userId == _selectedUserId;
+                          return InkWell(
+                            onTap: () => _selectFriend(item),
+                            borderRadius: BorderRadius.circular(16),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: active ? AppPalette.slate900 : AppPalette.slate50,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: active ? AppPalette.slate900 : AppPalette.slate200,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 12,
+                                    backgroundColor: avatarColorFor(item.userId),
+                                    child: Text(
+                                      initialsOf(item.name),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    item.shortName,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: active ? Colors.white : AppPalette.slate800,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: AppPalette.slate100,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _DirectionPill(
+                              label: 'You paid ${target.shortName}',
+                              active: _youPay,
+                              onTap: () => setState(() => _youPay = true),
+                            ),
+                          ),
+                          Expanded(
+                            child: _DirectionPill(
+                              label: '${target.shortName} paid you',
+                              active: !_youPay,
+                              onTap: () => setState(() => _youPay = false),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
                   Container(
                     padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 16),
                     decoration: BoxDecoration(

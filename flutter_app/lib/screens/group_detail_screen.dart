@@ -90,6 +90,8 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
     GroupDetail detail,
     String currentUserId, {
     String? targetUserId,
+    String? fromUserId,
+    String? toUserId,
     int? suggestedCents,
   }) async {
     final otherMembers = detail.members.where((m) => m.id != currentUserId).toList();
@@ -120,8 +122,11 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
       currentUserId: currentUserId,
       groups: [detail.group],
       targets: targets,
+      allMembers: detail.members,
       initialGroupId: detail.group.id,
       initialTargetUserId: targetUserId,
+      initialFromUserId: fromUserId,
+      initialToUserId: toUserId,
       suggestedCents: suggestedCents,
     );
 
@@ -651,6 +656,335 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
     );
   }
 
+  String _splitSummaryText(GroupDetail detail, ExpenseItem exp) {
+    final totalMembers = detail.members.length;
+    if (totalMembers == 0) return '';
+    final includedIds = exp.splits.where((s) => s.shareCents > 0).map((s) => s.userId).toSet();
+    final excluded = detail.members.where((m) => !includedIds.contains(m.id)).toList();
+    final methodLabel = exp.splitType == 'exact'
+        ? 'Exact'
+        : (exp.splitType == 'percentage' ? 'Percentage' : 'Equally');
+    if (excluded.isEmpty) {
+      return 'Split $methodLabel (${includedIds.length}/$totalMembers)';
+    }
+    final exclNames = excluded.length <= 2
+        ? excluded.map((m) => m.shortName).join(', ')
+        : '${excluded.first.shortName} +${excluded.length - 1}';
+    return 'Split among ${includedIds.length}/$totalMembers • Excl. $exclNames';
+  }
+
+  Future<void> _openExpenseDetailSheet(
+    GroupDetail detail,
+    ExpenseItem exp,
+    String? currentUserId,
+    String currency,
+  ) async {
+    final cat = categoryVisualFor(exp.category);
+    final splitMap = {for (final s in exp.splits) s.userId: s.shareCents};
+    final includedCount = splitMap.values.where((c) => c > 0).length;
+    final splitTypeLabel = exp.splitType == 'exact'
+        ? 'Exact Amounts'
+        : (exp.splitType == 'percentage' ? 'Percentages' : 'Equal Split');
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(ctx).size.height * 0.85,
+        ),
+        padding: EdgeInsets.fromLTRB(20, 14, 20, MediaQuery.of(ctx).padding.bottom + 20),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: cat.bg,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: cat.border),
+                    ),
+                    child: Icon(cat.icon, size: 22, color: cat.fg),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          exp.description,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: AppPalette.slate900,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${cat.label} • ${exp.expenseDate.isNotEmpty ? exp.expenseDate : formatRelativeDate(exp.createdAt)}',
+                          style: const TextStyle(fontSize: 12, color: AppPalette.slate500),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppPalette.slate50,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: AppPalette.slate200),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'PAID BY ${exp.paidByName.toUpperCase()}',
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.7,
+                            color: AppPalette.slate400,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          formatCents(exp.amountCents, currency: currency),
+                          style: const TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w800,
+                            color: AppPalette.slate900,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppPalette.emerald50,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: AppPalette.emerald200),
+                      ),
+                      child: Text(
+                        '$splitTypeLabel ($includedCount/${detail.members.length})',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AppPalette.emerald700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'SPLIT BREAKDOWN',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.7,
+                  color: AppPalette.slate400,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: AppPalette.slate200),
+                ),
+                child: Column(
+                  children: [
+                    for (var i = 0; i < detail.members.length; i++) ...[
+                      if (i > 0) const Divider(height: 1, color: AppPalette.slate100),
+                      Builder(
+                        builder: (_) {
+                          final member = detail.members[i];
+                          final share = splitMap[member.id] ?? 0;
+                          final isExcluded = share <= 0;
+                          final isPayer = member.id == exp.paidBy;
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: isExcluded
+                                        ? AppPalette.slate200
+                                        : avatarColorFor(member.id),
+                                    borderRadius: BorderRadius.circular(11),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    initialsOf(member.name),
+                                    style: TextStyle(
+                                      color: isExcluded ? AppPalette.slate500 : Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          member.id == currentUserId ? '${member.name} (You)' : member.name,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: isExcluded
+                                                ? AppPalette.slate400
+                                                : AppPalette.slate800,
+                                          ),
+                                        ),
+                                      ),
+                                      if (isPayer) ...[
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 7, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: AppPalette.emerald50,
+                                            borderRadius: BorderRadius.circular(999),
+                                          ),
+                                          child: const Text(
+                                            'Payer',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w700,
+                                              color: AppPalette.emerald700,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                                if (isExcluded)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: AppPalette.slate100,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: const Text(
+                                      'Excluded',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppPalette.slate500,
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  Text(
+                                    formatCents(share, currency: currency),
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppPalette.slate900,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _deleteExpense(detail, exp);
+                      },
+                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                      label: const Text('Delete'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFE11D48),
+                        side: const BorderSide(color: Color(0xFFFECDD3)),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        final updated = await Navigator.of(context).push<bool>(
+                          MaterialPageRoute(
+                            builder: (_) => AddExpenseScreen(
+                              groups: [detail.group],
+                              initialGroupId: detail.group.id,
+                              currentUserId: currentUserId ?? detail.members.first.id,
+                              preloadedDetail: detail,
+                              existingExpense: exp,
+                            ),
+                          ),
+                        );
+                        if (updated == true && mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Expense updated!')),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.edit_rounded, size: 18),
+                      label: const Text('Edit Expense'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppPalette.emerald600,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildExpenseRow(
     GroupDetail detail,
     ExpenseItem exp,
@@ -663,8 +997,10 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
         .fold<int>(0, (a, b) => a + b.shareCents);
     final iPaid = exp.paidBy == currentUserId;
     final netForExpense = (iPaid ? exp.amountCents : 0) - myShare;
+    final splitSummary = _splitSummaryText(detail, exp);
 
     return InkWell(
+      onTap: () => _openExpenseDetailSheet(detail, exp, currentUserId, currency),
       onLongPress: () => _deleteExpense(detail, exp),
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -700,6 +1036,21 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                     '${exp.paidByName} paid ${formatCents(exp.amountCents, currency: currency)} • ${formatRelativeDate(exp.expenseDate)}',
                     style: const TextStyle(fontSize: 12, color: AppPalette.slate500),
                   ),
+                  if (splitSummary.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      splitSummary,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: splitSummary.contains('Excl.')
+                            ? AppPalette.amber700
+                            : AppPalette.slate400,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -729,11 +1080,6 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                     ),
                   ),
               ],
-            ),
-            IconButton(
-              icon: const Icon(Icons.delete_outline_rounded, size: 18, color: AppPalette.slate400),
-              onPressed: () => _deleteExpense(detail, exp),
-              visualDensity: VisualDensity.compact,
             ),
           ],
         ),
@@ -874,12 +1220,16 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                           TextButton(
                             onPressed: () {
                               final d = detail.simplifiedDebts[i];
+                              final involvesMe =
+                                  d.fromUserId == currentUserId || d.toUserId == currentUserId;
                               final targetId =
                                   d.fromUserId == currentUserId ? d.toUserId : d.fromUserId;
                               _openSettleSheet(
                                 detail,
                                 currentUserId,
-                                targetUserId: targetId,
+                                targetUserId: involvesMe ? targetId : null,
+                                fromUserId: involvesMe ? null : d.fromUserId,
+                                toUserId: involvesMe ? null : d.toUserId,
                                 suggestedCents: d.amountCents,
                               );
                             },

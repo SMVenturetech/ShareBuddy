@@ -125,6 +125,83 @@ async function isGroupMember(db: D1Database, groupId: string, userId: string): P
   return Boolean(row);
 }
 
+async function parseAndValidateExpense(
+  request: Request,
+  db: D1Database,
+  groupId: string
+): Promise<
+  | { error: string }
+  | {
+      description: string;
+      amountCents: number;
+      paidBy: string;
+      splitType: 'equal' | 'exact' | 'percentage';
+      category: string;
+      expenseDate: string;
+      splits: Array<{ userId: string; shareCents: number }>;
+    }
+> {
+  const body = await readBody<{
+    description?: string;
+    amountCents?: number;
+    paidBy?: string;
+    splitType?: 'equal' | 'exact' | 'percentage';
+    category?: string;
+    expenseDate?: string;
+    splits?: Array<{ userId: string; shareCents: number }>;
+  }>(request);
+
+  const description = body?.description?.trim() ?? '';
+  const amountCents = Math.round(body?.amountCents ?? 0);
+  const paidBy = body?.paidBy ?? '';
+  const splitType = body?.splitType ?? 'equal';
+  const category = body?.category?.trim() || 'Other';
+  const expenseDate = body?.expenseDate?.trim() || new Date().toISOString().slice(0, 10);
+  const splits = body?.splits ?? [];
+
+  if (!description) return { error: 'Description is required.' };
+  if (amountCents <= 0) return { error: 'Amount must be greater than zero.' };
+  if (!['equal', 'exact', 'percentage'].includes(splitType)) {
+    return { error: 'Invalid split type.' };
+  }
+  if (!(await isGroupMember(db, groupId, paidBy))) {
+    return { error: 'Payer must be a member of the group.' };
+  }
+  if (splits.length === 0) {
+    return { error: 'At least one split participant is required.' };
+  }
+
+  const memberRows = await db
+    .prepare('SELECT user_id FROM group_members WHERE group_id = ?')
+    .bind(groupId)
+    .all<{ user_id: string }>();
+  const memberSet = new Set(memberRows.results.map((r) => r.user_id));
+
+  let splitSum = 0;
+  for (const s of splits) {
+    if (!memberSet.has(s.userId)) {
+      return { error: 'All split participants must be members of the group.' };
+    }
+    if (!Number.isInteger(s.shareCents) || s.shareCents < 0) {
+      return { error: 'Split shares must be non-negative integer cents.' };
+    }
+    splitSum += s.shareCents;
+  }
+  if (splitSum !== amountCents) {
+    return { error: `Split shares (${splitSum}) must equal total amount (${amountCents}).` };
+  }
+
+  return {
+    description,
+    amountCents,
+    paidBy,
+    splitType,
+    category,
+    expenseDate,
+    splits,
+  };
+}
+
 async function loadGroupDetails(db: D1Database, groupId: string) {
   const group = await db
     .prepare('SELECT * FROM groups WHERE id = ?')
@@ -717,55 +794,9 @@ export default {
           return errorJson('You do not have access to this group.', 403);
         }
 
-        const body = await readBody<{
-          description?: string;
-          amountCents?: number;
-          paidBy?: string;
-          splitType?: 'equal' | 'exact' | 'percentage';
-          category?: string;
-          expenseDate?: string;
-          splits?: Array<{ userId: string; shareCents: number }>;
-        }>(request);
-
-        const description = body?.description?.trim() ?? '';
-        const amountCents = Math.round(body?.amountCents ?? 0);
-        const paidBy = body?.paidBy ?? '';
-        const splitType = body?.splitType ?? 'equal';
-        const category = body?.category?.trim() || 'general';
-        const expenseDate = body?.expenseDate?.trim() || new Date().toISOString().slice(0, 10);
-        const splits = body?.splits ?? [];
-
-        if (!description) return errorJson('Description is required.');
-        if (amountCents <= 0) return errorJson('Amount must be greater than zero.');
-        if (!['equal', 'exact', 'percentage'].includes(splitType)) {
-          return errorJson('Invalid split type.');
-        }
-        if (!(await isGroupMember(env.DB, groupId, paidBy))) {
-          return errorJson('Payer must be a member of the group.');
-        }
-        if (splits.length === 0) {
-          return errorJson('At least one split participant is required.');
-        }
-
-        const memberRows = await env.DB.prepare(
-          'SELECT user_id FROM group_members WHERE group_id = ?'
-        )
-          .bind(groupId)
-          .all<{ user_id: string }>();
-        const memberSet = new Set(memberRows.results.map((r) => r.user_id));
-
-        let splitSum = 0;
-        for (const s of splits) {
-          if (!memberSet.has(s.userId)) {
-            return errorJson('All split participants must be members of the group.');
-          }
-          if (!Number.isInteger(s.shareCents) || s.shareCents < 0) {
-            return errorJson('Split shares must be non-negative integer cents.');
-          }
-          splitSum += s.shareCents;
-        }
-        if (splitSum !== amountCents) {
-          return errorJson(`Split shares (${splitSum}) must equal total amount (${amountCents}).`);
+        const validated = await parseAndValidateExpense(request, env.DB, groupId);
+        if ('error' in validated) {
+          return errorJson(validated.error);
         }
 
         const expenseId = crypto.randomUUID();
@@ -779,16 +810,16 @@ export default {
           ).bind(
             expenseId,
             groupId,
-            description,
-            amountCents,
-            paidBy,
-            splitType,
-            category,
+            validated.description,
+            validated.amountCents,
+            validated.paidBy,
+            validated.splitType,
+            validated.category,
             currentUser.id,
-            expenseDate,
+            validated.expenseDate,
             now
           ),
-          ...splits.map((s) =>
+          ...validated.splits.map((s) =>
             env.DB.prepare(
               'INSERT INTO expense_splits (id, expense_id, user_id, share_cents) VALUES (?, ?, ?, ?)'
             ).bind(crypto.randomUUID(), expenseId, s.userId, s.shareCents)
@@ -799,9 +830,56 @@ export default {
         return json({ expenseId }, 201);
       }
 
-      const deleteExpenseMatch = path.match(/^\/api\/groups\/([^/]+)\/expenses\/([^/]+)$/);
-      if (deleteExpenseMatch && method === 'DELETE') {
-        const [, groupId, expenseId] = deleteExpenseMatch;
+      const expenseItemMatch = path.match(/^\/api\/groups\/([^/]+)\/expenses\/([^/]+)$/);
+      if (expenseItemMatch && method === 'PUT') {
+        const [, groupId, expenseId] = expenseItemMatch;
+        if (!(await isGroupMember(env.DB, groupId, currentUser.id))) {
+          return errorJson('You do not have access to this group.', 403);
+        }
+
+        const existing = await env.DB.prepare(
+          'SELECT id FROM expenses WHERE id = ? AND group_id = ?'
+        )
+          .bind(expenseId, groupId)
+          .first<{ id: string }>();
+        if (!existing) {
+          return errorJson('Expense not found.', 404);
+        }
+
+        const validated = await parseAndValidateExpense(request, env.DB, groupId);
+        if ('error' in validated) {
+          return errorJson(validated.error);
+        }
+
+        const statements: D1PreparedStatement[] = [
+          env.DB.prepare(
+            `UPDATE expenses
+             SET description = ?, amount_cents = ?, paid_by = ?, split_type = ?, category = ?, expense_date = ?
+             WHERE id = ? AND group_id = ?`
+          ).bind(
+            validated.description,
+            validated.amountCents,
+            validated.paidBy,
+            validated.splitType,
+            validated.category,
+            validated.expenseDate,
+            expenseId,
+            groupId
+          ),
+          env.DB.prepare('DELETE FROM expense_splits WHERE expense_id = ?').bind(expenseId),
+          ...validated.splits.map((s) =>
+            env.DB.prepare(
+              'INSERT INTO expense_splits (id, expense_id, user_id, share_cents) VALUES (?, ?, ?, ?)'
+            ).bind(crypto.randomUUID(), expenseId, s.userId, s.shareCents)
+          ),
+        ];
+
+        await env.DB.batch(statements);
+        return json({ expenseId, updated: true });
+      }
+
+      if (expenseItemMatch && method === 'DELETE') {
+        const [, groupId, expenseId] = expenseItemMatch;
         if (!(await isGroupMember(env.DB, groupId, currentUser.id))) {
           return errorJson('You do not have access to this group.', 403);
         }

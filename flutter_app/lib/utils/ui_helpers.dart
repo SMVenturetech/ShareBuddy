@@ -54,20 +54,44 @@ const List<CategoryVisual> appCategories = [
     border: Color(0xFFFDE68A),
   ),
   CategoryVisual(
+    id: 'Groceries',
+    label: 'Groceries',
+    icon: Icons.local_grocery_store_rounded,
+    bg: Color(0xFFF7FEE7),
+    fg: Color(0xFF65A30D),
+    border: Color(0xFFBEF264),
+  ),
+  CategoryVisual(
+    id: 'Fuel',
+    label: 'Fuel & Gas',
+    icon: Icons.local_gas_station_rounded,
+    bg: Color(0xFFFFF7ED),
+    fg: Color(0xFFEA580C),
+    border: Color(0xFFFED7AA),
+  ),
+  CategoryVisual(
+    id: 'Parking',
+    label: 'Parking',
+    icon: Icons.local_parking_rounded,
+    bg: Color(0xFFEFF6FF),
+    fg: Color(0xFF2563EB),
+    border: Color(0xFFBFDBFE),
+  ),
+  CategoryVisual(
+    id: 'Toll',
+    label: 'Toll & Transit',
+    icon: Icons.toll_rounded,
+    bg: Color(0xFFECFEFF),
+    fg: Color(0xFF0891B2),
+    border: Color(0xFFA5F3FC),
+  ),
+  CategoryVisual(
     id: 'Travel',
-    label: 'Travel',
+    label: 'Travel & Stay',
     icon: Icons.flight_rounded,
     bg: Color(0xFFF0F9FF),
     fg: Color(0xFF0284C7),
     border: Color(0xFFBAE6FD),
-  ),
-  CategoryVisual(
-    id: 'Home',
-    label: 'Utilities & Home',
-    icon: Icons.bolt_rounded,
-    bg: Color(0xFFECFDF5),
-    fg: Color(0xFF059669),
-    border: Color(0xFFA7F3D0),
   ),
   CategoryVisual(
     id: 'Entertainment',
@@ -78,9 +102,25 @@ const List<CategoryVisual> appCategories = [
     border: Color(0xFFE9D5FF),
   ),
   CategoryVisual(
-    id: 'Other',
-    label: 'Groceries & Other',
+    id: 'Home',
+    label: 'Utilities & Home',
+    icon: Icons.bolt_rounded,
+    bg: Color(0xFFECFDF5),
+    fg: Color(0xFF059669),
+    border: Color(0xFFA7F3D0),
+  ),
+  CategoryVisual(
+    id: 'Shopping',
+    label: 'Shopping',
     icon: Icons.shopping_bag_rounded,
+    bg: Color(0xFFFFF1F2),
+    fg: Color(0xFFE11D48),
+    border: Color(0xFFFECDD3),
+  ),
+  CategoryVisual(
+    id: 'Other',
+    label: 'Other',
+    icon: Icons.receipt_long_rounded,
     bg: Color(0xFFF1F5F9),
     fg: Color(0xFF475569),
     border: Color(0xFFE2E8F0),
@@ -102,9 +142,11 @@ CategoryVisual categoryVisualFor(String raw) {
   for (final c in appCategories) {
     if (c.id.toLowerCase() == lower) return c;
   }
-  if (lower == 'utilities' || lower == 'rent') return appCategories[2];
-  if (lower == 'shopping' || lower == 'general') return appCategories[4];
-  return appCategories[4];
+  if (lower == 'dining' || lower == 'lunch' || lower == 'dinner') return appCategories[0];
+  if (lower == 'gas' || lower == 'petrol') return appCategories[2];
+  if (lower == 'utilities' || lower == 'rent') return appCategories[7];
+  if (lower == 'general') return appCategories[9];
+  return appCategories.last;
 }
 
 String initialsOf(String name) {
