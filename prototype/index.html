@@ -374,7 +374,7 @@
     function renderAuth() {
       const reg = state.authMode === 'register';
       return `
-        <div class="main-scroll" style="padding:26px 20px;">
+        <div class="main-scroll" style="padding:26px 20px 18px; display:flex; flex-direction:column; min-height:100%;">
           <div style="background:linear-gradient(135deg,#059669,#0f766e); color:white; padding:24px; border-radius:28px; margin-bottom:20px;">
             <div style="font-size:28px; margin-bottom:10px;">💳</div>
             <div style="font-size:26px; font-weight:800;">XpenseSplit</div>
@@ -402,6 +402,9 @@
               ${state.authError ? `<div class="error-box">${esc(state.authError)}</div>` : ''}
               <button class="btn-emerald" type="submit">${reg ? (state.signupCodeSent ? 'Verify & Create Account' : 'Send Verification Code') : 'Log In'}</button>
             </form>
+          </div>
+          <div style="margin-top:auto; padding-top:24px; text-align:center; font-size:11px; font-weight:600; letter-spacing:0.12em; color:var(--text-muted);">
+            A PRODUCT OF SMVENTURE
           </div>
         </div>
       `;
