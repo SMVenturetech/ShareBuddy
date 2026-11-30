@@ -40,7 +40,7 @@ class ApiClient {
   }) async {
     final baseUrl = await storage.getBaseUrl();
     if (baseUrl.isEmpty) {
-      throw ApiException('Please configure your Cloudflare Backend URL first.');
+      throw ApiException('Please configure your backend URL first.');
     }
     final uri = Uri.parse('$baseUrl$path');
     final headers = await _headers(authenticated: authenticated);
@@ -70,7 +70,7 @@ class ApiClient {
     } on ApiException {
       rethrow;
     } catch (e) {
-      throw ApiException('Network error: Unable to reach Cloudflare backend ($e)');
+      throw ApiException('Network error: Unable to reach cloud server ($e)');
     }
 
     Map<String, dynamic> decoded = {};
@@ -132,6 +132,19 @@ class ApiClient {
     return AppUser.fromJson(data['user'] as Map<String, dynamic>);
   }
 
+  Future<AppUser> updateProfile({
+    required String name,
+    String? avatarData,
+    bool updateAvatar = false,
+  }) async {
+    final body = <String, dynamic>{'name': name};
+    if (updateAvatar) {
+      body['avatarData'] = avatarData;
+    }
+    final data = await _request('PUT', '/api/auth/me', body: body);
+    return AppUser.fromJson(data['user'] as Map<String, dynamic>);
+  }
+
   Future<void> deleteAccount() async {
     await _request('DELETE', '/api/auth/me');
   }
@@ -180,6 +193,14 @@ class ApiClient {
 
   Future<void> joinGroupByCode(String inviteCode) async {
     await _request('POST', '/api/groups/join', body: {'inviteCode': inviteCode});
+  }
+
+  Future<void> completeGroup(String groupId) async {
+    await _request('POST', '/api/groups/$groupId/complete');
+  }
+
+  Future<void> reopenGroup(String groupId) async {
+    await _request('POST', '/api/groups/$groupId/reopen');
   }
 
   Future<GroupDetail> fetchGroupDetail(String groupId) async {

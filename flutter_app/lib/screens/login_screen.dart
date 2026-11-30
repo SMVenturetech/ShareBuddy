@@ -69,9 +69,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authProvider);
+    final colors = AppColors.of(context);
 
     return Scaffold(
-      backgroundColor: AppPalette.slate50,
+      backgroundColor: colors.bg,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -139,9 +140,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   Container(
                     padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: colors.card,
                       borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: AppPalette.slate200),
+                      border: Border.all(color: colors.border),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -149,7 +150,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         Container(
                           padding: const EdgeInsets.all(4),
                           decoration: BoxDecoration(
-                            color: AppPalette.slate100,
+                            color: colors.pillBg,
                             borderRadius: BorderRadius.circular(14),
                           ),
                           child: Row(
@@ -163,7 +164,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(vertical: 10),
                                     decoration: BoxDecoration(
-                                      color: !_isRegister ? Colors.white : Colors.transparent,
+                                      color: !_isRegister ? colors.card : Colors.transparent,
                                       borderRadius: BorderRadius.circular(10),
                                     ),
                                     child: Text(
@@ -173,8 +174,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                         fontSize: 13,
                                         fontWeight: FontWeight.w700,
                                         color: !_isRegister
-                                            ? AppPalette.slate900
-                                            : AppPalette.slate500,
+                                            ? colors.textPrimary
+                                            : colors.textMuted,
                                       ),
                                     ),
                                   ),
@@ -189,7 +190,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(vertical: 10),
                                     decoration: BoxDecoration(
-                                      color: _isRegister ? Colors.white : Colors.transparent,
+                                      color: _isRegister ? colors.card : Colors.transparent,
                                       borderRadius: BorderRadius.circular(10),
                                     ),
                                     child: Text(
@@ -199,8 +200,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                         fontSize: 13,
                                         fontWeight: FontWeight.w700,
                                         color: _isRegister
-                                            ? AppPalette.slate900
-                                            : AppPalette.slate500,
+                                            ? colors.textPrimary
+                                            : colors.textMuted,
                                       ),
                                     ),
                                   ),
@@ -222,14 +223,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     labelText: 'Full Name',
                                     prefixIcon: const Icon(Icons.person_outline_rounded),
                                     filled: true,
-                                    fillColor: AppPalette.slate50,
+                                    fillColor: colors.inputFill,
                                     border: OutlineInputBorder(
                                       borderRadius: BorderRadius.circular(16),
-                                      borderSide: const BorderSide(color: AppPalette.slate200),
+                                      borderSide: BorderSide(color: colors.border),
                                     ),
                                     enabledBorder: OutlineInputBorder(
                                       borderRadius: BorderRadius.circular(16),
-                                      borderSide: const BorderSide(color: AppPalette.slate200),
+                                      borderSide: BorderSide(color: colors.border),
                                     ),
                                   ),
                                   validator: (v) {
@@ -248,14 +249,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   labelText: 'Email Address',
                                   prefixIcon: const Icon(Icons.email_outlined),
                                   filled: true,
-                                  fillColor: AppPalette.slate50,
+                                  fillColor: colors.inputFill,
                                   border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(16),
-                                    borderSide: const BorderSide(color: AppPalette.slate200),
+                                    borderSide: BorderSide(color: colors.border),
                                   ),
                                   enabledBorder: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(16),
-                                    borderSide: const BorderSide(color: AppPalette.slate200),
+                                    borderSide: BorderSide(color: colors.border),
                                   ),
                                 ),
                                 validator: (v) {
@@ -273,14 +274,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   labelText: 'Password',
                                   prefixIcon: const Icon(Icons.lock_outline_rounded),
                                   filled: true,
-                                  fillColor: AppPalette.slate50,
+                                  fillColor: colors.inputFill,
                                   border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(16),
-                                    borderSide: const BorderSide(color: AppPalette.slate200),
+                                    borderSide: BorderSide(color: colors.border),
                                   ),
                                   enabledBorder: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(16),
-                                    borderSide: const BorderSide(color: AppPalette.slate200),
+                                    borderSide: BorderSide(color: colors.border),
                                   ),
                                   suffixIcon: IconButton(
                                     icon: Icon(
@@ -479,12 +480,13 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final colors = AppColors.of(context);
 
     return Container(
       padding: EdgeInsets.fromLTRB(20, 14, 20, bottomInset + 24),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      decoration: BoxDecoration(
+        color: colors.card,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -492,13 +494,13 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
         children: [
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Reset Password',
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w800,
-                    color: AppPalette.slate900,
+                    color: colors.textPrimary,
                   ),
                 ),
               ),
@@ -513,7 +515,7 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
             _codeSent
                 ? 'Enter the 6-digit code sent to your email and choose a new password.'
                 : 'Enter your account email and we will send a 6-digit verification code.',
-            style: const TextStyle(fontSize: 13, color: AppPalette.slate500),
+            style: TextStyle(fontSize: 13, color: colors.textMuted),
           ),
           const SizedBox(height: 16),
           TextField(
@@ -524,10 +526,10 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
               labelText: 'Email Address',
               prefixIcon: const Icon(Icons.email_outlined),
               filled: true,
-              fillColor: AppPalette.slate50,
+              fillColor: colors.inputFill,
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(16),
-                borderSide: const BorderSide(color: AppPalette.slate200),
+                borderSide: BorderSide(color: colors.border),
               ),
             ),
           ),
@@ -543,10 +545,10 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
                 counterText: '',
                 prefixIcon: const Icon(Icons.pin_outlined),
                 filled: true,
-                fillColor: AppPalette.slate50,
+                fillColor: colors.inputFill,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(16),
-                  borderSide: const BorderSide(color: AppPalette.slate200),
+                  borderSide: BorderSide(color: colors.border),
                 ),
               ),
             ),
@@ -559,10 +561,10 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
                 labelText: 'New Password (min 6 chars)',
                 prefixIcon: const Icon(Icons.lock_reset_rounded),
                 filled: true,
-                fillColor: AppPalette.slate50,
+                fillColor: colors.inputFill,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(16),
-                  borderSide: const BorderSide(color: AppPalette.slate200),
+                  borderSide: BorderSide(color: colors.border),
                 ),
                 suffixIcon: IconButton(
                   icon: Icon(
@@ -580,13 +582,13 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: AppPalette.emerald50,
+                color: colors.emeraldBg,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
                 _info!,
-                style: const TextStyle(
-                  color: AppPalette.emerald700,
+                style: TextStyle(
+                  color: colors.emeraldText,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
@@ -598,14 +600,14 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: const Color(0xFFFFF1F2),
+                color: colors.dangerBg,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFFFECDD3)),
+                border: Border.all(color: colors.dangerBorder),
               ),
               child: Text(
                 _error!,
-                style: const TextStyle(
-                  color: Color(0xFFBE123C),
+                style: TextStyle(
+                  color: colors.dangerText,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),

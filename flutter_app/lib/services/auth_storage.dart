@@ -5,11 +5,22 @@ import '../models/models.dart';
 class AuthStorage {
   static const _tokenKey = 'xpensesplit_jwt_token';
   static const _userKey = 'xpensesplit_user_json';
+  static const _themeKey = 'xpensesplit_theme_mode';
 
   /// Built-in Cloudflare Worker API URL.
   static const String defaultWorkerUrl = 'https://sharebuddy-api.sanumpzha.workers.dev';
 
   Future<String> getBaseUrl() async => defaultWorkerUrl;
+
+  Future<String?> getThemeMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_themeKey);
+  }
+
+  Future<void> setThemeMode(String mode) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_themeKey, mode);
+  }
 
   Future<void> saveSession({required String token, required AppUser user}) async {
     final prefs = await SharedPreferences.getInstance();

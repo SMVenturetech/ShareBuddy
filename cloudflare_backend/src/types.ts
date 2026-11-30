@@ -21,6 +21,7 @@ export interface UserRow {
   name: string;
   email: string;
   password_hash: string;
+  avatar_data?: string | null;
   created_at: string;
 }
 
@@ -28,6 +29,7 @@ export interface PublicUser {
   id: string;
   name: string;
   email: string;
+  avatarData?: string | null;
 }
 
 export interface GroupRow {
@@ -36,6 +38,9 @@ export interface GroupRow {
   currency: string;
   invite_code: string;
   created_by: string;
+  status?: string;
+  completed_at?: string | null;
+  completed_by?: string | null;
   created_at: string;
 }
 

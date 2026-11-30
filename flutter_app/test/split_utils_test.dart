@@ -18,7 +18,7 @@ void main() {
   });
 
   test('buildGroupCsv outputs header, expense net impacts, and total balance', () {
-    const detail = GroupDetail(
+    final detail = GroupDetail(
       group: GroupSummary(
         id: 'g1',
         name: 'Trip',

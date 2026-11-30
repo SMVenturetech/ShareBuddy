@@ -268,9 +268,10 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
     final currency = activeDetail?.group.currency ?? selectedGroup.currency;
     final symbol = currencySymbol(currency);
     final totalCents = _parseCents(_amountCtrl.text);
+    final colors = AppColors.of(context);
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: colors.card,
       body: SafeArea(
         child: Column(
           children: [
@@ -287,18 +288,18 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                       width: 38,
                       height: 38,
                       decoration: BoxDecoration(
-                        color: AppPalette.slate100,
+                        color: colors.pillBg,
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: const Icon(Icons.close_rounded, color: AppPalette.slate600),
+                      child: Icon(Icons.close_rounded, color: colors.textSecondary),
                     ),
                   ),
                   Text(
                     _isEditing ? 'Edit Expense' : 'Add Expense',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
-                      color: AppPalette.slate900,
+                      color: colors.textPrimary,
                     ),
                   ),
                   FilledButton(
@@ -317,7 +318,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                 ],
               ),
             ),
-            const Divider(height: 1, color: AppPalette.slate100),
+            Divider(height: 1, color: colors.divider),
             Expanded(
               child: activeDetail == null
                   ? const Center(child: CircularProgressIndicator())
@@ -329,14 +330,14 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                             padding: const EdgeInsets.all(12),
                             margin: const EdgeInsets.only(bottom: 14),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFFFF1F2),
+                              color: colors.dangerBg,
                               borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: const Color(0xFFFECDD3)),
+                              border: Border.all(color: colors.dangerBorder),
                             ),
                             child: Text(
                               _error!,
-                              style: const TextStyle(
-                                color: Color(0xFFBE123C),
+                              style: TextStyle(
+                                color: colors.dangerText,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -347,19 +348,19 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                         Container(
                           padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
                           decoration: BoxDecoration(
-                            color: AppPalette.slate50,
+                            color: colors.cardAlt,
                             borderRadius: BorderRadius.circular(24),
-                            border: Border.all(color: AppPalette.slate200),
+                            border: Border.all(color: colors.border),
                           ),
                           child: Column(
                             children: [
-                              const Text(
+                              Text(
                                 'TOTAL AMOUNT',
                                 style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w700,
                                   letterSpacing: 0.8,
-                                  color: AppPalette.slate400,
+                                  color: colors.textMuted,
                                 ),
                               ),
                               const SizedBox(height: 4),
@@ -368,10 +369,10 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                                 children: [
                                   Text(
                                     symbol,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 30,
                                       fontWeight: FontWeight.w800,
-                                      color: AppPalette.slate400,
+                                      color: colors.textMuted,
                                     ),
                                   ),
                                   const SizedBox(width: 4),
@@ -382,14 +383,14 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                       onChanged: (_) => setState(() {}),
                                       textAlign: TextAlign.center,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 36,
                                         fontWeight: FontWeight.w800,
-                                        color: AppPalette.slate900,
+                                        color: colors.textPrimary,
                                       ),
-                                      decoration: const InputDecoration(
+                                      decoration: InputDecoration(
                                         hintText: '0.00',
-                                        hintStyle: TextStyle(color: Color(0xFFCBD5E1)),
+                                        hintStyle: TextStyle(color: colors.textMuted.withOpacity(0.5)),
                                         border: InputBorder.none,
                                         isDense: true,
                                         contentPadding: EdgeInsets.zero,
@@ -402,12 +403,12 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                           ),
                         ),
                         const SizedBox(height: 18),
-                        const Text(
+                        Text(
                           'Description',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
-                            color: AppPalette.slate600,
+                            color: colors.textSecondary,
                           ),
                         ),
                         const SizedBox(height: 6),
@@ -417,24 +418,24 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                           decoration: InputDecoration(
                             hintText: 'What was this expense for?',
                             filled: true,
-                            fillColor: AppPalette.slate50,
+                            fillColor: colors.inputFill,
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(16),
-                              borderSide: const BorderSide(color: AppPalette.slate200),
+                              borderSide: BorderSide(color: colors.border),
                             ),
                             enabledBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(16),
-                              borderSide: const BorderSide(color: AppPalette.slate200),
+                              borderSide: BorderSide(color: colors.border),
                             ),
                           ),
                         ),
                         const SizedBox(height: 18),
-                        const Text(
+                        Text(
                           'Category',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
-                            color: AppPalette.slate600,
+                            color: colors.textSecondary,
                           ),
                         ),
                         const SizedBox(height: 8),
@@ -453,10 +454,10 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 14),
                                   decoration: BoxDecoration(
-                                    color: active ? AppPalette.slate900 : Colors.white,
+                                    color: active ? AppPalette.emerald600 : colors.cardAlt,
                                     borderRadius: BorderRadius.circular(12),
                                     border: Border.all(
-                                      color: active ? AppPalette.slate900 : AppPalette.slate200,
+                                      color: active ? AppPalette.emerald600 : colors.border,
                                     ),
                                   ),
                                   child: Row(
@@ -464,7 +465,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                                       Icon(
                                         cat.icon,
                                         size: 15,
-                                        color: active ? Colors.white : AppPalette.slate600,
+                                        color: active ? Colors.white : colors.textSecondary,
                                       ),
                                       const SizedBox(width: 6),
                                       Text(
@@ -472,7 +473,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                                         style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w600,
-                                          color: active ? Colors.white : AppPalette.slate600,
+                                          color: active ? Colors.white : colors.textSecondary,
                                         ),
                                       ),
                                     ],
@@ -489,12 +490,12 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Text(
+                                  Text(
                                     'Group',
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700,
-                                      color: AppPalette.slate600,
+                                      color: colors.textSecondary,
                                     ),
                                   ),
                                   const SizedBox(height: 6),
@@ -503,16 +504,16 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                                     isExpanded: true,
                                     decoration: InputDecoration(
                                       filled: true,
-                                      fillColor: AppPalette.slate50,
+                                      fillColor: colors.inputFill,
                                       contentPadding:
                                           const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                                       border: OutlineInputBorder(
                                         borderRadius: BorderRadius.circular(14),
-                                        borderSide: const BorderSide(color: AppPalette.slate200),
+                                        borderSide: BorderSide(color: colors.border),
                                       ),
                                       enabledBorder: OutlineInputBorder(
                                         borderRadius: BorderRadius.circular(14),
-                                        borderSide: const BorderSide(color: AppPalette.slate200),
+                                        borderSide: BorderSide(color: colors.border),
                                       ),
                                     ),
                                     items: widget.groups
@@ -544,12 +545,12 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Text(
+                                  Text(
                                     'Paid by',
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700,
-                                      color: AppPalette.slate600,
+                                      color: colors.textSecondary,
                                     ),
                                   ),
                                   const SizedBox(height: 6),
@@ -558,16 +559,16 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                                     isExpanded: true,
                                     decoration: InputDecoration(
                                       filled: true,
-                                      fillColor: AppPalette.slate50,
+                                      fillColor: colors.inputFill,
                                       contentPadding:
                                           const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                                       border: OutlineInputBorder(
                                         borderRadius: BorderRadius.circular(14),
-                                        borderSide: const BorderSide(color: AppPalette.slate200),
+                                        borderSide: BorderSide(color: colors.border),
                                       ),
                                       enabledBorder: OutlineInputBorder(
                                         borderRadius: BorderRadius.circular(14),
-                                        borderSide: const BorderSide(color: AppPalette.slate200),
+                                        borderSide: BorderSide(color: colors.border),
                                       ),
                                     ),
                                     items: activeDetail.members
@@ -593,12 +594,12 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text(
+                            Text(
                               'Split Method',
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
-                                color: AppPalette.slate600,
+                                color: colors.textSecondary,
                               ),
                             ),
                             if (_splitType == 'equal' && _includedUserIds.isNotEmpty)
@@ -616,7 +617,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                         Container(
                           padding: const EdgeInsets.all(4),
                           decoration: BoxDecoration(
-                            color: AppPalette.slate100,
+                            color: colors.pillBg,
                             borderRadius: BorderRadius.circular(16),
                           ),
                           child: Row(
@@ -651,15 +652,15 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                         const SizedBox(height: 12),
                         Container(
                           decoration: BoxDecoration(
-                            color: AppPalette.slate50,
+                            color: colors.cardAlt,
                             borderRadius: BorderRadius.circular(18),
-                            border: Border.all(color: AppPalette.slate200),
+                            border: Border.all(color: colors.border),
                           ),
                           child: Column(
                             children: [
                               for (var i = 0; i < activeDetail.members.length; i++) ...[
                                 if (i > 0)
-                                  const Divider(height: 1, color: AppPalette.slate200),
+                                  Divider(height: 1, color: colors.divider),
                                 _buildMemberRow(activeDetail.members[i], currency, symbol, totalCents),
                               ],
                             ],
@@ -695,46 +696,38 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
     final equalShares = (_includedUserIds.isNotEmpty && totalCents > 0)
         ? calculateEqualSplits(totalCents, _includedUserIds.toList())
         : <String, int>{};
+    final colors = AppColors.of(context);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       child: Row(
         children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: avatarColorFor(member.id),
-              borderRadius: BorderRadius.circular(11),
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              initialsOf(member.name),
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
+          UserAvatar(
+            userId: member.id,
+            name: member.name,
+            avatarBytes: member.avatarBytes,
+            size: 34,
+            radius: 11,
+            fontSize: 11,
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               member.name,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
-                color: AppPalette.slate800,
+                color: colors.textPrimary,
               ),
             ),
           ),
           if (_splitType == 'equal') ...[
             Text(
               checked ? formatCents(equalShares[member.id] ?? 0, currency: currency) : '${symbol}0.00',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
-                color: AppPalette.slate800,
+                color: colors.textPrimary,
               ),
             ),
             const SizedBox(width: 10),
@@ -753,10 +746,10 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                 width: 24,
                 height: 24,
                 decoration: BoxDecoration(
-                  color: checked ? AppPalette.emerald600 : Colors.white,
+                  color: checked ? AppPalette.emerald600 : colors.card,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                    color: checked ? AppPalette.emerald600 : const Color(0xFFCBD5E1),
+                    color: checked ? AppPalette.emerald600 : colors.border,
                   ),
                 ),
                 child: checked
@@ -775,16 +768,16 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                 decoration: InputDecoration(
                   prefixText: symbol,
                   filled: true,
-                  fillColor: Colors.white,
+                  fillColor: colors.card,
                   isDense: true,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: AppPalette.slate200),
+                    borderSide: BorderSide(color: colors.border),
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: AppPalette.slate200),
+                    borderSide: BorderSide(color: colors.border),
                   ),
                 ),
               ),
@@ -797,7 +790,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                 children: [
                   Text(
                     formatCents(previewCents, currency: currency),
-                    style: const TextStyle(fontSize: 11, color: AppPalette.slate400),
+                    style: TextStyle(fontSize: 11, color: colors.textMuted),
                   ),
                   const SizedBox(width: 8),
                   SizedBox(
@@ -811,16 +804,16 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                       decoration: InputDecoration(
                         suffixText: '%',
                         filled: true,
-                        fillColor: Colors.white,
+                        fillColor: colors.card,
                         isDense: true,
                         contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: AppPalette.slate200),
+                          borderSide: BorderSide(color: colors.border),
                         ),
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: AppPalette.slate200),
+                          borderSide: BorderSide(color: colors.border),
                         ),
                       ),
                     ),
@@ -848,13 +841,14 @@ class _SplitTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     return Expanded(
       child: GestureDetector(
         onTap: onTap,
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 9),
           decoration: BoxDecoration(
-            color: active ? Colors.white : Colors.transparent,
+            color: active ? colors.card : Colors.transparent,
             borderRadius: BorderRadius.circular(12),
             boxShadow: active
                 ? [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 4, offset: const Offset(0, 1))]
@@ -866,7 +860,7 @@ class _SplitTab extends StatelessWidget {
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w700,
-              color: active ? AppPalette.slate900 : AppPalette.slate500,
+              color: active ? colors.textPrimary : colors.textMuted,
             ),
           ),
         ),

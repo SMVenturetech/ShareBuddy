@@ -29,33 +29,99 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
     String? err;
     bool busy = false;
 
+    final existingIds = detail.members.map((m) => m.id).toSet();
+    final allGroups = ref.read(groupsProvider).valueOrNull ?? const <GroupSummary>[];
+    final knownFriendsMap = <String, AppUser>{};
+    for (final g in allGroups) {
+      for (final m in g.members) {
+        if (!existingIds.contains(m.id) && m.email.isNotEmpty) {
+          knownFriendsMap.putIfAbsent(m.id, () => m);
+        }
+      }
+    }
+    final quickFriends = knownFriendsMap.values.toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           title: const Text('Add Member'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Share invite code ${detail.group.inviteCode} or add a registered user by email:',
-                style: const TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: emailCtrl,
-                keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(
-                  labelText: 'Friend Email',
-                  border: OutlineInputBorder(),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (quickFriends.isNotEmpty) ...[
+                  const Text(
+                    'Quick add from previous groups:',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final friend in quickFriends)
+                        ActionChip(
+                          avatar: UserAvatar(
+                            userId: friend.id,
+                            name: friend.name,
+                            avatarBytes: friend.avatarBytes,
+                            size: 22,
+                            radius: 11,
+                            fontSize: 9,
+                          ),
+                          label: Text(friend.name, style: const TextStyle(fontSize: 12)),
+                          onPressed: busy
+                              ? null
+                              : () async {
+                                  setDialogState(() {
+                                    busy = true;
+                                    err = null;
+                                  });
+                                  try {
+                                    await ref.read(apiClientProvider).addMemberByEmail(
+                                          groupId: detail.group.id,
+                                          email: friend.email,
+                                        );
+                                    ref.invalidate(groupDetailProvider(widget.groupId));
+                                    ref.invalidate(groupsProvider);
+                                    ref.invalidate(summaryProvider);
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                  } catch (e) {
+                                    setDialogState(() {
+                                      busy = false;
+                                      err = e.toString();
+                                    });
+                                  }
+                                },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  const Divider(),
+                  const SizedBox(height: 10),
+                ],
+                Text(
+                  'Or share invite code ${detail.group.inviteCode} / enter email:',
+                  style: const TextStyle(fontSize: 13),
                 ),
-              ),
-              if (err != null) ...[
-                const SizedBox(height: 8),
-                Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(
+                    labelText: 'Friend Email',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                if (err != null) ...[
+                  const SizedBox(height: 8),
+                  Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+                ],
               ],
-            ],
+            ),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
@@ -74,6 +140,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                             );
                         ref.invalidate(groupDetailProvider(widget.groupId));
                         ref.invalidate(groupsProvider);
+                        ref.invalidate(summaryProvider);
                         if (ctx.mounted) Navigator.pop(ctx);
                       } catch (e) {
                         setDialogState(() {
@@ -88,6 +155,107 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _confirmCompleteGroup(GroupDetail detail) async {
+    final hasPendingDebts = detail.simplifiedDebts.isNotEmpty;
+    final creatorName = detail.group.createdByName ?? 'the group creator';
+    bool busy = false;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Mark Group as Completed?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (hasPendingDebts) ...[
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(
+                    color: AppPalette.amber50,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppPalette.amber200),
+                  ),
+                  child: const Text(
+                    'Warning: Some balances in this group are not settled up yet.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppPalette.amber700,
+                    ),
+                  ),
+                ),
+              ],
+              Text(
+                'Once marked Completed:\n'
+                '• Expenses, members, and settlements are locked (read-only history).\n'
+                '• Any member can mark it completed, but ONLY $creatorName can reopen it later.',
+                style: const TextStyle(fontSize: 13, height: 1.45),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      setDialogState(() => busy = true);
+                      try {
+                        await ref.read(apiClientProvider).completeGroup(detail.group.id);
+                        ref.invalidate(groupDetailProvider(widget.groupId));
+                        ref.invalidate(groupsProvider);
+                        ref.invalidate(summaryProvider);
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        setDialogState(() => busy = false);
+                        if (ctx.mounted) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(content: Text(e.toString())),
+                          );
+                        }
+                      }
+                    },
+              style: FilledButton.styleFrom(backgroundColor: AppPalette.emerald600),
+              child: Text(busy ? 'Locking...' : 'Mark Completed'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (confirmed == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Group marked as Completed (read-only).')),
+      );
+    }
+  }
+
+  Future<void> _reopenGroup(GroupDetail detail) async {
+    try {
+      await ref.read(apiClientProvider).reopenGroup(detail.group.id);
+      ref.invalidate(groupDetailProvider(widget.groupId));
+      ref.invalidate(groupsProvider);
+      ref.invalidate(summaryProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Group reopened for editing.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    }
   }
 
   Future<void> _openSettleSheet(
@@ -118,7 +286,12 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
       for (final d in match) {
         net += d.toUserId == currentUserId ? d.amountCents : -d.amountCents;
       }
-      return SettleUpTarget(userId: m.id, name: m.name, netCents: net);
+      return SettleUpTarget(
+        userId: m.id,
+        name: m.name,
+        netCents: net,
+        avatarBytes: m.avatarBytes,
+      );
     }).toList();
 
     final settled = await showSettleUpSheet(
@@ -197,14 +370,15 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
   Widget build(BuildContext context) {
     final detailAsync = ref.watch(groupDetailProvider(widget.groupId));
     final currentUser = ref.watch(authProvider).user;
+    final colors = AppColors.of(context);
 
     return detailAsync.when(
-      loading: () => const Scaffold(
-        backgroundColor: AppPalette.slate50,
-        body: Center(child: CircularProgressIndicator()),
+      loading: () => Scaffold(
+        backgroundColor: colors.bg,
+        body: const Center(child: CircularProgressIndicator()),
       ),
       error: (err, _) => Scaffold(
-        backgroundColor: AppPalette.slate50,
+        backgroundColor: colors.bg,
         appBar: AppBar(title: const Text('Group')),
         body: Center(
           child: Padding(
@@ -227,6 +401,8 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
         final currency = detail.group.currency;
         final gradient = groupGradientFor(detail.group.id);
         final emoji = groupEmojiFor(detail.group.name, detail.group.id);
+        final isCompleted = detail.group.isCompleted;
+        final isCreator = currentUser?.id == detail.group.createdBy;
         final myNet = detail.balances
             .firstWhere(
               (b) => b.userId == currentUser?.id,
@@ -235,27 +411,29 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
             .netCents;
 
         return Scaffold(
-          backgroundColor: AppPalette.slate50,
-          floatingActionButton: FloatingActionButton(
-            onPressed: currentUser == null
-                ? null
-                : () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => AddExpenseScreen(
-                          groups: [detail.group],
-                          initialGroupId: detail.group.id,
-                          currentUserId: currentUser.id,
-                          preloadedDetail: detail,
-                        ),
-                      ),
-                    );
-                  },
-            backgroundColor: AppPalette.emerald600,
-            foregroundColor: Colors.white,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-            child: const Icon(Icons.add_rounded, size: 28),
-          ),
+          backgroundColor: colors.bg,
+          floatingActionButton: isCompleted
+              ? null
+              : FloatingActionButton(
+                  onPressed: currentUser == null
+                      ? null
+                      : () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => AddExpenseScreen(
+                                groups: [detail.group],
+                                initialGroupId: detail.group.id,
+                                currentUserId: currentUser.id,
+                                preloadedDetail: detail,
+                              ),
+                            ),
+                          );
+                        },
+                  backgroundColor: AppPalette.emerald600,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                  child: const Icon(Icons.add_rounded, size: 28),
+                ),
           body: RefreshIndicator(
             onRefresh: () async => ref.invalidate(groupDetailProvider(widget.groupId)),
             child: ListView(
@@ -358,21 +536,23 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                                       size: 18, color: Colors.white),
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              InkWell(
-                                onTap: () => _addMemberDialog(detail),
-                                borderRadius: BorderRadius.circular(14),
-                                child: Container(
-                                  width: 38,
-                                  height: 38,
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withOpacity(0.16),
-                                    borderRadius: BorderRadius.circular(14),
+                              if (!isCompleted) ...[
+                                const SizedBox(width: 8),
+                                InkWell(
+                                  onTap: () => _addMemberDialog(detail),
+                                  borderRadius: BorderRadius.circular(14),
+                                  child: Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withOpacity(0.16),
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: const Icon(Icons.person_add_alt_1_rounded,
+                                        size: 18, color: Colors.white),
                                   ),
-                                  child: const Icon(Icons.person_add_alt_1_rounded,
-                                      size: 18, color: Colors.white),
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                         ],
@@ -498,26 +678,43 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                                 ],
                               ),
                             ),
-                            FilledButton(
-                              onPressed: currentUser == null
-                                  ? null
-                                  : () => _openSettleSheet(
-                                        detail,
-                                        currentUser.id,
-                                        suggestedCents: myNet.abs() > 0 ? myNet.abs() : null,
-                                      ),
-                              style: FilledButton.styleFrom(
-                                backgroundColor: Colors.white,
-                                foregroundColor: AppPalette.slate900,
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                                shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12)),
+                            if (!isCompleted)
+                              FilledButton(
+                                onPressed: currentUser == null
+                                    ? null
+                                    : () => _openSettleSheet(
+                                          detail,
+                                          currentUser.id,
+                                          suggestedCents: myNet.abs() > 0 ? myNet.abs() : null,
+                                        ),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Colors.white,
+                                  foregroundColor: AppPalette.slate900,
+                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12)),
+                                ),
+                                child: const Text(
+                                  'Settle Up',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                ),
+                              )
+                            else
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.24),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: const Text(
+                                  'Completed',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
                               ),
-                              child: const Text(
-                                'Settle Up',
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                              ),
-                            ),
                           ],
                         ),
                       ),
@@ -525,13 +722,114 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                   ),
                 ),
 
+                if (isCompleted)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: colors.amberBg,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: colors.amberBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.lock_outline_rounded, size: 20, color: colors.amberText),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Completed (read-only history). Only ${detail.group.createdByName ?? 'the creator'} can reopen this group.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: colors.amberText,
+                              ),
+                            ),
+                          ),
+                          if (isCreator) ...[
+                            const SizedBox(width: 8),
+                            TextButton(
+                              onPressed: () => _reopenGroup(detail),
+                              style: TextButton.styleFrom(
+                                backgroundColor: colors.card,
+                                foregroundColor: colors.textPrimary,
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                minimumSize: Size.zero,
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10)),
+                              ),
+                              child: const Text('Reopen',
+                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  )
+                else if (detail.expenses.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: detail.simplifiedDebts.isEmpty ? colors.emeraldBg : colors.card,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                          color:
+                              detail.simplifiedDebts.isEmpty ? colors.emeraldBorder : colors.border,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            detail.simplifiedDebts.isEmpty
+                                ? Icons.verified_rounded
+                                : Icons.archive_outlined,
+                            size: 18,
+                            color: detail.simplifiedDebts.isEmpty
+                                ? colors.emeraldText
+                                : colors.textSecondary,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              detail.simplifiedDebts.isEmpty
+                                  ? 'All settled up! Ready to mark this group as Completed?'
+                                  : 'Trip finished? Archive it as Completed when ready.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: detail.simplifiedDebts.isEmpty
+                                    ? colors.emeraldText
+                                    : colors.textSecondary,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => _confirmCompleteGroup(detail),
+                            style: TextButton.styleFrom(
+                              backgroundColor: AppPalette.emerald600,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                              minimumSize: Size.zero,
+                              shape:
+                                  RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            child: const Text('Mark Completed',
+                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
                 // Sub-navigation Pills
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
                   child: Container(
                     padding: const EdgeInsets.all(4),
                     decoration: BoxDecoration(
-                      color: AppPalette.slate200.withOpacity(0.75),
+                      color: colors.pillBg,
                       borderRadius: BorderRadius.circular(16),
                     ),
                     child: Row(
@@ -580,6 +878,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
       final month = formatMonthLabel(exp.expenseDate.isNotEmpty ? exp.expenseDate : exp.createdAt);
       groupedByMonth.putIfAbsent(month, () => []).add(exp);
     }
+    final colors = AppColors.of(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -587,27 +886,27 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: colors.card,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppPalette.slate200),
+            border: Border.all(color: colors.border),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
+              Text(
                 'Total group spending',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
-                  color: AppPalette.slate500,
+                  color: colors.textMuted,
                 ),
               ),
               Text(
                 formatCents(totalSpendCents, currency: currency),
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w700,
-                  color: AppPalette.slate900,
+                  color: colors.textPrimary,
                 ),
               ),
             ],
@@ -618,22 +917,28 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
           Container(
             padding: const EdgeInsets.all(28),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: colors.card,
               borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: AppPalette.slate200),
+              border: Border.all(color: colors.border),
             ),
             child: Column(
               children: [
-                const Icon(Icons.receipt_long_rounded, size: 42, color: AppPalette.slate400),
+                Icon(Icons.receipt_long_rounded, size: 42, color: colors.textMuted),
                 const SizedBox(height: 10),
-                const Text(
+                Text(
                   'No expenses yet',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: colors.textPrimary,
+                  ),
                 ),
                 const SizedBox(height: 4),
-                const Text(
-                  'Tap the + button below to add the first bill.',
-                  style: TextStyle(fontSize: 12, color: AppPalette.slate400),
+                Text(
+                  detail.group.isCompleted
+                      ? 'No expenses were recorded in this group.'
+                      : 'Tap the + button below to add the first bill.',
+                  style: TextStyle(fontSize: 12, color: colors.textMuted),
                 ),
               ],
             ),
@@ -643,25 +948,25 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
             padding: const EdgeInsets.only(left: 4, bottom: 8),
             child: Text(
               entry.key.toUpperCase(),
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
                 letterSpacing: 0.7,
-                color: AppPalette.slate400,
+                color: colors.textMuted,
               ),
             ),
           ),
           Container(
             margin: const EdgeInsets.only(bottom: 18),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: colors.card,
               borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: AppPalette.slate200),
+              border: Border.all(color: colors.border),
             ),
             child: Column(
               children: [
                 for (var i = 0; i < entry.value.length; i++) ...[
-                  if (i > 0) const Divider(height: 1, color: AppPalette.slate100),
+                  if (i > 0) Divider(height: 1, color: colors.divider),
                   _buildExpenseRow(detail, entry.value[i], currentUserId, currency),
                 ],
               ],
@@ -669,28 +974,28 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
           ),
         ],
         if (detail.settlements.isNotEmpty) ...[
-          const Padding(
-            padding: EdgeInsets.only(left: 4, bottom: 8),
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 8),
             child: Text(
               'SETTLEMENT HISTORY',
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
                 letterSpacing: 0.7,
-                color: AppPalette.slate400,
+                color: colors.textMuted,
               ),
             ),
           ),
           Container(
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: colors.card,
               borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: AppPalette.slate200),
+              border: Border.all(color: colors.border),
             ),
             child: Column(
               children: [
                 for (var i = 0; i < detail.settlements.length; i++) ...[
-                  if (i > 0) const Divider(height: 1, color: AppPalette.slate100),
+                  if (i > 0) Divider(height: 1, color: colors.divider),
                   _buildSettlementRow(detail.settlements[i], currency),
                 ],
               ],
@@ -730,303 +1035,299 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
     final splitTypeLabel = exp.splitType == 'exact'
         ? 'Exact Amounts'
         : (exp.splitType == 'percentage' ? 'Percentages' : 'Equal Split');
+    final isCompleted = detail.group.isCompleted;
 
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(ctx).size.height * 0.85,
-        ),
-        padding: EdgeInsets.fromLTRB(20, 14, 20, MediaQuery.of(ctx).padding.bottom + 20),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: cat.bg,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: cat.border),
-                    ),
-                    child: Icon(cat.icon, size: 22, color: cat.fg),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          exp.description,
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w800,
-                            color: AppPalette.slate900,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${cat.label} • ${exp.expenseDate.isNotEmpty ? exp.expenseDate : formatRelativeDate(exp.createdAt)}',
-                          style: const TextStyle(fontSize: 12, color: AppPalette.slate500),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.pop(ctx),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: AppPalette.slate50,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: AppPalette.slate200),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      builder: (ctx) {
+        final colors = AppColors.of(ctx);
+        return Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.85,
+          ),
+          padding: EdgeInsets.fromLTRB(20, 14, 20, MediaQuery.of(ctx).padding.bottom + 20),
+          decoration: BoxDecoration(
+            color: colors.card,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
                   children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'PAID BY ${exp.paidByName.toUpperCase()}',
-                          style: const TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.7,
-                            color: AppPalette.slate400,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          formatCents(exp.amountCents, currency: currency),
-                          style: const TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w800,
-                            color: AppPalette.slate900,
-                          ),
-                        ),
-                      ],
-                    ),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      width: 44,
+                      height: 44,
                       decoration: BoxDecoration(
-                        color: AppPalette.emerald50,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: AppPalette.emerald200),
+                        color: cat.bg,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: cat.border),
                       ),
-                      child: Text(
-                        '$splitTypeLabel ($includedCount/${detail.members.length})',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: AppPalette.emerald700,
-                        ),
+                      child: Icon(cat.icon, size: 22, color: cat.fg),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            exp.description,
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                              color: colors.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${cat.label} • ${exp.expenseDate.isNotEmpty ? exp.expenseDate : formatRelativeDate(exp.createdAt)}',
+                            style: TextStyle(fontSize: 12, color: colors.textMuted),
+                          ),
+                        ],
                       ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.close_rounded),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'SPLIT BREAKDOWN',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.7,
-                  color: AppPalette.slate400,
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: colors.cardAlt,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: colors.border),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'PAID BY ${exp.paidByName.toUpperCase()}',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.7,
+                              color: colors.textMuted,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            formatCents(exp.amountCents, currency: currency),
+                            style: TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w800,
+                              color: colors.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: colors.emeraldBg,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: colors.emeraldBorder),
+                        ),
+                        child: Text(
+                          '$splitTypeLabel ($includedCount/${detail.members.length})',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: colors.emeraldText,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: AppPalette.slate200),
+                const SizedBox(height: 16),
+                Text(
+                  'SPLIT BREAKDOWN',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.7,
+                    color: colors.textMuted,
+                  ),
                 ),
-                child: Column(
-                  children: [
-                    for (var i = 0; i < detail.members.length; i++) ...[
-                      if (i > 0) const Divider(height: 1, color: AppPalette.slate100),
-                      Builder(
-                        builder: (_) {
-                          final member = detail.members[i];
-                          final share = splitMap[member.id] ?? 0;
-                          final isExcluded = share <= 0;
-                          final isPayer = member.id == exp.paidBy;
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 34,
-                                  height: 34,
-                                  decoration: BoxDecoration(
-                                    color: isExcluded
-                                        ? AppPalette.slate200
-                                        : avatarColorFor(member.id),
-                                    borderRadius: BorderRadius.circular(11),
+                const SizedBox(height: 8),
+                Container(
+                  decoration: BoxDecoration(
+                    color: colors.card,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: colors.border),
+                  ),
+                  child: Column(
+                    children: [
+                      for (var i = 0; i < detail.members.length; i++) ...[
+                        if (i > 0) Divider(height: 1, color: colors.divider),
+                        Builder(
+                          builder: (_) {
+                            final member = detail.members[i];
+                            final share = splitMap[member.id] ?? 0;
+                            final isExcluded = share <= 0;
+                            final isPayer = member.id == exp.paidBy;
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                              child: Row(
+                                children: [
+                                  UserAvatar(
+                                    userId: member.id,
+                                    name: member.name,
+                                    avatarBytes: isExcluded ? null : member.avatarBytes,
+                                    size: 34,
+                                    radius: 11,
+                                    fontSize: 11,
+                                    fallbackBg: isExcluded ? colors.pillBg : null,
                                   ),
-                                  alignment: Alignment.center,
-                                  child: Text(
-                                    initialsOf(member.name),
-                                    style: TextStyle(
-                                      color: isExcluded ? AppPalette.slate500 : Colors.white,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Row(
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          member.id == currentUserId ? '${member.name} (You)' : member.name,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                            color: isExcluded
-                                                ? AppPalette.slate400
-                                                : AppPalette.slate800,
-                                          ),
-                                        ),
-                                      ),
-                                      if (isPayer) ...[
-                                        const SizedBox(width: 6),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 7, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: AppPalette.emerald50,
-                                            borderRadius: BorderRadius.circular(999),
-                                          ),
-                                          child: const Text(
-                                            'Payer',
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            member.id == currentUserId ? '${member.name} (You)' : member.name,
+                                            overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w700,
-                                              color: AppPalette.emerald700,
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                              color: isExcluded
+                                                  ? colors.textMuted
+                                                  : colors.textPrimary,
                                             ),
                                           ),
                                         ),
+                                        if (isPayer) ...[
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 7, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: colors.emeraldBg,
+                                              borderRadius: BorderRadius.circular(999),
+                                            ),
+                                            child: Text(
+                                              'Payer',
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w700,
+                                                color: colors.emeraldText,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
                                       ],
-                                    ],
-                                  ),
-                                ),
-                                if (isExcluded)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: AppPalette.slate100,
-                                      borderRadius: BorderRadius.circular(999),
                                     ),
-                                    child: const Text(
-                                      'Excluded',
+                                  ),
+                                  if (isExcluded)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: colors.pillBg,
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: Text(
+                                        'Excluded',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: colors.textMuted,
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    Text(
+                                      formatCents(share, currency: currency),
                                       style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: AppPalette.slate500,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: colors.textPrimary,
                                       ),
                                     ),
-                                  )
-                                else
-                                  Text(
-                                    formatCents(share, currency: currency),
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppPalette.slate900,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(height: 18),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        _deleteExpense(detail, exp);
-                      },
-                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                      label: const Text('Delete'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFFE11D48),
-                        side: const BorderSide(color: Color(0xFFFECDD3)),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
+                                ],
+                              ),
+                            );
+                          },
                         ),
-                      ),
-                    ),
+                      ],
+                    ],
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    flex: 2,
-                    child: FilledButton.icon(
-                      onPressed: () async {
-                        Navigator.pop(ctx);
-                        final updated = await Navigator.of(context).push<bool>(
-                          MaterialPageRoute(
-                            builder: (_) => AddExpenseScreen(
-                              groups: [detail.group],
-                              initialGroupId: detail.group.id,
-                              currentUserId: currentUserId ?? detail.members.first.id,
-                              preloadedDetail: detail,
-                              existingExpense: exp,
+                ),
+                if (!isCompleted) ...[
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _deleteExpense(detail, exp);
+                          },
+                          icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                          label: const Text('Delete'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: colors.dangerText,
+                            side: BorderSide(color: colors.dangerBorder),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
                             ),
                           ),
-                        );
-                        if (updated == true && mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Expense updated!')),
-                          );
-                        }
-                      },
-                      icon: const Icon(Icons.edit_rounded, size: 18),
-                      label: const Text('Edit Expense'),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppPalette.emerald600,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
                         ),
                       ),
-                    ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        flex: 2,
+                        child: FilledButton.icon(
+                          onPressed: () async {
+                            Navigator.pop(ctx);
+                            final updated = await Navigator.of(context).push<bool>(
+                              MaterialPageRoute(
+                                builder: (_) => AddExpenseScreen(
+                                  groups: [detail.group],
+                                  initialGroupId: detail.group.id,
+                                  currentUserId: currentUserId ?? detail.members.first.id,
+                                  preloadedDetail: detail,
+                                  existingExpense: exp,
+                                ),
+                              ),
+                            );
+                            if (updated == true && mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Expense updated!')),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.edit_rounded, size: 18),
+                          label: const Text('Edit Expense'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppPalette.emerald600,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -1043,10 +1344,11 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
     final iPaid = exp.paidBy == currentUserId;
     final netForExpense = (iPaid ? exp.amountCents : 0) - myShare;
     final splitSummary = _splitSummaryText(detail, exp);
+    final colors = AppColors.of(context);
 
     return InkWell(
       onTap: () => _openExpenseDetailSheet(detail, exp, currentUserId, currency),
-      onLongPress: () => _deleteExpense(detail, exp),
+      onLongPress: detail.group.isCompleted ? null : () => _deleteExpense(detail, exp),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Row(
@@ -1070,16 +1372,16 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                     exp.description,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
-                      color: AppPalette.slate900,
+                      color: colors.textPrimary,
                     ),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     '${exp.paidByName} paid ${formatCents(exp.amountCents, currency: currency)} • ${formatRelativeDate(exp.expenseDate)}',
-                    style: const TextStyle(fontSize: 12, color: AppPalette.slate500),
+                    style: TextStyle(fontSize: 12, color: colors.textMuted),
                   ),
                   if (splitSummary.isNotEmpty) ...[
                     const SizedBox(height: 3),
@@ -1091,8 +1393,8 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
                         color: splitSummary.contains('Excl.')
-                            ? AppPalette.amber700
-                            : AppPalette.slate400,
+                            ? AppPalette.amber600
+                            : colors.textMuted,
                       ),
                     ),
                   ],
@@ -1112,7 +1414,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                     fontWeight: FontWeight.w500,
                     color: netForExpense > 0
                         ? AppPalette.emerald600
-                        : (netForExpense < 0 ? AppPalette.amber600 : AppPalette.slate400),
+                        : (netForExpense < 0 ? AppPalette.amber600 : colors.textMuted),
                   ),
                 ),
                 if (netForExpense != 0)
@@ -1133,6 +1435,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
   }
 
   Widget _buildSettlementRow(SettlementItem s, String currency) {
+    final colors = AppColors.of(context);
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Row(
@@ -1141,9 +1444,9 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
             width: 42,
             height: 42,
             decoration: BoxDecoration(
-              color: AppPalette.emerald50,
+              color: colors.emeraldBg,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AppPalette.emerald200),
+              border: Border.all(color: colors.emeraldBorder),
             ),
             child: const Icon(Icons.credit_card_rounded, size: 20, color: AppPalette.emerald600),
           ),
@@ -1154,15 +1457,15 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
               children: [
                 Text(
                   '${s.fromUserName} paid ${s.toUserName}',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
-                    color: AppPalette.slate900,
+                    color: colors.textPrimary,
                   ),
                 ),
                 Text(
                   s.note.isNotEmpty ? s.note : formatRelativeDate(s.createdAt),
-                  style: const TextStyle(fontSize: 12, color: AppPalette.slate500),
+                  style: TextStyle(fontSize: 12, color: colors.textMuted),
                 ),
               ],
             ),
@@ -1181,31 +1484,39 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
   }
 
   Widget _buildBalancesTab(GroupDetail detail, String? currentUserId, String currency) {
+    final colors = AppColors.of(context);
+    final memberMap = {for (final m in detail.members) m.id: m};
+    final isCompleted = detail.group.isCompleted;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Padding(
-          padding: EdgeInsets.only(left: 4, bottom: 8),
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 8),
           child: Text(
             'Suggested settlements (simplified)',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppPalette.slate500),
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: colors.textMuted),
           ),
         ),
         if (detail.simplifiedDebts.isEmpty)
           Container(
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: colors.card,
               borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: AppPalette.slate200),
+              border: Border.all(color: colors.border),
             ),
-            child: const Row(
+            child: Row(
               children: [
-                Icon(Icons.check_circle_rounded, color: AppPalette.emerald600),
-                SizedBox(width: 10),
+                const Icon(Icons.check_circle_rounded, color: AppPalette.emerald600),
+                const SizedBox(width: 10),
                 Text(
                   'Everyone in this group is all settled up!',
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                    color: colors.textPrimary,
+                  ),
                 ),
               ],
             ),
@@ -1213,31 +1524,25 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
         else
           Container(
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: colors.card,
               borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: AppPalette.slate200),
+              border: Border.all(color: colors.border),
             ),
             child: Column(
               children: [
                 for (var i = 0; i < detail.simplifiedDebts.length; i++) ...[
-                  if (i > 0) const Divider(height: 1, color: AppPalette.slate100),
+                  if (i > 0) Divider(height: 1, color: colors.divider),
                   Padding(
                     padding: const EdgeInsets.all(14),
                     child: Row(
                       children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: avatarColorFor(detail.simplifiedDebts[i].fromUserId),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            initialsOf(detail.simplifiedDebts[i].fromUserName),
-                            style: const TextStyle(
-                                color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
-                          ),
+                        UserAvatar(
+                          userId: detail.simplifiedDebts[i].fromUserId,
+                          name: detail.simplifiedDebts[i].fromUserName,
+                          avatarBytes: memberMap[detail.simplifiedDebts[i].fromUserId]?.avatarBytes,
+                          size: 40,
+                          radius: 14,
+                          fontSize: 12,
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -1246,8 +1551,11 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                             children: [
                               Text(
                                 '${detail.simplifiedDebts[i].fromUserName} owes ${detail.simplifiedDebts[i].toUserName}',
-                                style: const TextStyle(
-                                    fontSize: 13, fontWeight: FontWeight.w700),
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.textPrimary,
+                                ),
                               ),
                               Text(
                                 formatCents(detail.simplifiedDebts[i].amountCents,
@@ -1261,7 +1569,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                             ],
                           ),
                         ),
-                        if (currentUserId != null)
+                        if (currentUserId != null && !isCompleted)
                           TextButton(
                             onPressed: () {
                               final d = detail.simplifiedDebts[i];
@@ -1279,8 +1587,8 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                               );
                             },
                             style: TextButton.styleFrom(
-                              backgroundColor: AppPalette.emerald50,
-                              foregroundColor: AppPalette.emerald700,
+                              backgroundColor: colors.emeraldBg,
+                              foregroundColor: colors.emeraldText,
                               shape:
                                   RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                             ),
@@ -1297,23 +1605,23 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
             ),
           ),
         const SizedBox(height: 18),
-        const Padding(
-          padding: EdgeInsets.only(left: 4, bottom: 8),
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 8),
           child: Text(
             'Member net balances',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppPalette.slate500),
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: colors.textMuted),
           ),
         ),
         Container(
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: colors.card,
             borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: AppPalette.slate200),
+            border: Border.all(color: colors.border),
           ),
           child: Column(
             children: [
               for (var i = 0; i < detail.balances.length; i++) ...[
-                if (i > 0) const Divider(height: 1, color: AppPalette.slate100),
+                if (i > 0) Divider(height: 1, color: colors.divider),
                 Padding(
                   padding: const EdgeInsets.all(14),
                   child: Row(
@@ -1321,24 +1629,22 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                     children: [
                       Row(
                         children: [
-                          Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: avatarColorFor(detail.balances[i].userId),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(
-                              initialsOf(detail.balances[i].name),
-                              style: const TextStyle(
-                                  color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700),
-                            ),
+                          UserAvatar(
+                            userId: detail.balances[i].userId,
+                            name: detail.balances[i].name,
+                            avatarBytes: memberMap[detail.balances[i].userId]?.avatarBytes,
+                            size: 36,
+                            radius: 12,
+                            fontSize: 11,
                           ),
                           const SizedBox(width: 10),
                           Text(
                             detail.balances[i].name,
-                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: colors.textPrimary,
+                            ),
                           ),
                         ],
                       ),
@@ -1354,7 +1660,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                               ? AppPalette.emerald600
                               : (detail.balances[i].netCents < 0
                                   ? AppPalette.amber600
-                                  : AppPalette.slate400),
+                                  : colors.textMuted),
                         ),
                       ),
                     ],
@@ -1382,6 +1688,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
     }
     final sorted = totalsByCat.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
+    final colors = AppColors.of(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1391,13 +1698,13 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
+              Text(
                 'Spending by category',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppPalette.slate500),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: colors.textMuted),
               ),
               Text(
                 formatCents(totalSpend, currency: currency),
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppPalette.slate800),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: colors.textPrimary),
               ),
             ],
           ),
@@ -1405,9 +1712,9 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: colors.card,
             borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: AppPalette.slate200),
+            border: Border.all(color: colors.border),
           ),
           child: Column(
             children: [
@@ -1437,28 +1744,28 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                             Expanded(
                               child: Text(
                                 vis.label,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
-                                  color: AppPalette.slate800,
+                                  color: colors.textPrimary,
                                 ),
                               ),
                             ),
                             Text(
                               '$pct%',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w600,
-                                color: AppPalette.slate400,
+                                color: colors.textMuted,
                               ),
                             ),
                             const SizedBox(width: 8),
                             Text(
                               formatCents(entry.value, currency: currency),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
-                                color: AppPalette.slate900,
+                                color: colors.textPrimary,
                               ),
                             ),
                           ],
@@ -1469,7 +1776,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                           child: LinearProgressIndicator(
                             value: ratio,
                             minHeight: 6,
-                            backgroundColor: AppPalette.slate100,
+                            backgroundColor: colors.pillBg,
                             valueColor: AlwaysStoppedAnimation<Color>(vis.fg),
                           ),
                         ),
@@ -1486,19 +1793,20 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
   }
 
   Widget _buildMembersTab(GroupDetail detail) {
+    final colors = AppColors.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: AppPalette.emerald50,
+            color: colors.emeraldBg,
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppPalette.emerald200),
+            border: Border.all(color: colors.emeraldBorder),
           ),
           child: Row(
             children: [
-              const Icon(Icons.vpn_key_rounded, color: AppPalette.emerald700),
+              Icon(Icons.vpn_key_rounded, color: colors.emeraldText),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -1506,20 +1814,20 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                   children: [
                     Text(
                       'Invite Code: ${detail.group.inviteCode}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontWeight: FontWeight.w700,
-                        color: AppPalette.slate900,
+                        color: colors.textPrimary,
                       ),
                     ),
-                    const Text(
+                    Text(
                       'Friends can join this group using this code.',
-                      style: TextStyle(fontSize: 12, color: AppPalette.slate600),
+                      style: TextStyle(fontSize: 12, color: colors.textSecondary),
                     ),
                   ],
                 ),
               ),
               IconButton(
-                icon: const Icon(Icons.copy_rounded, color: AppPalette.emerald700),
+                icon: Icon(Icons.copy_rounded, color: colors.emeraldText),
                 onPressed: () async {
                   await Clipboard.setData(ClipboardData(text: detail.group.inviteCode));
                   if (mounted) {
@@ -1535,39 +1843,36 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
         const SizedBox(height: 14),
         Container(
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: colors.card,
             borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: AppPalette.slate200),
+            border: Border.all(color: colors.border),
           ),
           child: Column(
             children: [
               for (var i = 0; i < detail.members.length; i++) ...[
-                if (i > 0) const Divider(height: 1, color: AppPalette.slate100),
+                if (i > 0) Divider(height: 1, color: colors.divider),
                 ListTile(
-                  leading: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: avatarColorFor(detail.members[i].id),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      initialsOf(detail.members[i].name),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
+                  leading: UserAvatar(
+                    userId: detail.members[i].id,
+                    name: detail.members[i].name,
+                    avatarBytes: detail.members[i].avatarBytes,
+                    size: 40,
+                    radius: 14,
+                    fontSize: 12,
                   ),
                   title: Text(
-                    detail.members[i].name,
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                    detail.members[i].id == detail.group.createdBy
+                        ? '${detail.members[i].name} (Creator)'
+                        : detail.members[i].name,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                      color: colors.textPrimary,
+                    ),
                   ),
                   subtitle: Text(
                     detail.members[i].email,
-                    style: const TextStyle(fontSize: 12, color: AppPalette.slate500),
+                    style: TextStyle(fontSize: 12, color: colors.textMuted),
                   ),
                 ),
               ],
@@ -1592,13 +1897,14 @@ class _SubTabPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     return Expanded(
       child: GestureDetector(
         onTap: onTap,
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 9),
           decoration: BoxDecoration(
-            color: active ? Colors.white : Colors.transparent,
+            color: active ? colors.card : Colors.transparent,
             borderRadius: BorderRadius.circular(12),
             boxShadow: active
                 ? [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 4, offset: const Offset(0, 1))]
@@ -1610,7 +1916,7 @@ class _SubTabPill extends StatelessWidget {
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w700,
-              color: active ? AppPalette.slate900 : AppPalette.slate600,
+              color: active ? colors.textPrimary : colors.textSecondary,
             ),
           ),
         ),

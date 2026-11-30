@@ -1,13 +1,29 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+Uint8List? decodeAvatarBytes(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return null;
+  try {
+    final cleaned = raw.contains(',') ? raw.split(',').last : raw;
+    return base64Decode(cleaned);
+  } catch (_) {
+    return null;
+  }
+}
+
 class AppUser {
   final String id;
   final String name;
   final String email;
+  final String? avatarData;
+  final Uint8List? avatarBytes;
 
-  const AppUser({
+  AppUser({
     required this.id,
     required this.name,
     required this.email,
-  });
+    this.avatarData,
+  }) : avatarBytes = decodeAvatarBytes(avatarData);
 
   String get shortName {
     final trimmed = name.trim();
@@ -20,6 +36,7 @@ class AppUser {
       id: json['id'] as String,
       name: json['name'] as String,
       email: json['email'] as String,
+      avatarData: json['avatarData'] as String?,
     );
   }
 
@@ -27,6 +44,7 @@ class AppUser {
         'id': id,
         'name': name,
         'email': email,
+        if (avatarData != null) 'avatarData': avatarData,
       };
 }
 
@@ -36,9 +54,17 @@ class GroupSummary {
   final String currency;
   final String inviteCode;
   final String createdBy;
+  final String? createdByName;
+  final String status;
+  final String? completedAt;
+  final String? completedBy;
+  final String? completedByName;
   final String createdAt;
   final int memberCount;
   final int myNetCents;
+  final int totalGroupSpendCents;
+  final int myShareCents;
+  final int myPaidCents;
   final List<AppUser> members;
 
   const GroupSummary({
@@ -47,11 +73,21 @@ class GroupSummary {
     required this.currency,
     required this.inviteCode,
     required this.createdBy,
+    this.createdByName,
+    this.status = 'active',
+    this.completedAt,
+    this.completedBy,
+    this.completedByName,
     required this.createdAt,
     required this.memberCount,
     required this.myNetCents,
+    this.totalGroupSpendCents = 0,
+    this.myShareCents = 0,
+    this.myPaidCents = 0,
     this.members = const [],
   });
+
+  bool get isCompleted => status == 'completed';
 
   factory GroupSummary.fromJson(Map<String, dynamic> json) {
     final rawMembers = (json['members'] as List<dynamic>? ?? []);
@@ -61,9 +97,17 @@ class GroupSummary {
       currency: (json['currency'] as String?) ?? 'INR',
       inviteCode: (json['inviteCode'] as String?) ?? '',
       createdBy: (json['createdBy'] as String?) ?? '',
+      createdByName: json['createdByName'] as String?,
+      status: (json['status'] as String?) ?? 'active',
+      completedAt: json['completedAt'] as String?,
+      completedBy: json['completedBy'] as String?,
+      completedByName: json['completedByName'] as String?,
       createdAt: (json['createdAt'] as String?) ?? '',
       memberCount: (json['memberCount'] as num?)?.toInt() ?? 1,
       myNetCents: (json['myNetCents'] as num?)?.toInt() ?? 0,
+      totalGroupSpendCents: (json['totalGroupSpendCents'] as num?)?.toInt() ?? 0,
+      myShareCents: (json['myShareCents'] as num?)?.toInt() ?? 0,
+      myPaidCents: (json['myPaidCents'] as num?)?.toInt() ?? 0,
       members: rawMembers
           .map((e) => AppUser.fromJson(e as Map<String, dynamic>))
           .toList(),
@@ -279,18 +323,21 @@ class FriendBalance {
   final String userId;
   final String name;
   final String email;
+  final String? avatarData;
+  final Uint8List? avatarBytes;
   final int netCents;
   final String currency;
   final String defaultGroupId;
 
-  const FriendBalance({
+  FriendBalance({
     required this.userId,
     required this.name,
     required this.email,
+    this.avatarData,
     required this.netCents,
     required this.currency,
     required this.defaultGroupId,
-  });
+  }) : avatarBytes = decodeAvatarBytes(avatarData);
 
   String get shortName => name.trim().split(RegExp(r'\s+')).first;
 
@@ -299,9 +346,48 @@ class FriendBalance {
       userId: json['userId'] as String,
       name: json['name'] as String,
       email: (json['email'] as String?) ?? '',
+      avatarData: json['avatarData'] as String?,
       netCents: (json['netCents'] as num?)?.toInt() ?? 0,
       currency: (json['currency'] as String?) ?? 'INR',
       defaultGroupId: (json['defaultGroupId'] as String?) ?? '',
+    );
+  }
+}
+
+class GroupSpendStat {
+  final String groupId;
+  final String groupName;
+  final String currency;
+  final String status;
+  final int totalGroupSpendCents;
+  final int myShareCents;
+  final int myPaidCents;
+  final int memberCount;
+  final int avgPerHeadCents;
+
+  const GroupSpendStat({
+    required this.groupId,
+    required this.groupName,
+    required this.currency,
+    required this.status,
+    required this.totalGroupSpendCents,
+    required this.myShareCents,
+    required this.myPaidCents,
+    required this.memberCount,
+    required this.avgPerHeadCents,
+  });
+
+  factory GroupSpendStat.fromJson(Map<String, dynamic> json) {
+    return GroupSpendStat(
+      groupId: json['groupId'] as String,
+      groupName: json['groupName'] as String,
+      currency: (json['currency'] as String?) ?? 'INR',
+      status: (json['status'] as String?) ?? 'active',
+      totalGroupSpendCents: (json['totalGroupSpendCents'] as num?)?.toInt() ?? 0,
+      myShareCents: (json['myShareCents'] as num?)?.toInt() ?? 0,
+      myPaidCents: (json['myPaidCents'] as num?)?.toInt() ?? 0,
+      memberCount: (json['memberCount'] as num?)?.toInt() ?? 1,
+      avgPerHeadCents: (json['avgPerHeadCents'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -357,6 +443,9 @@ class OverallSummary {
   final int totalOwedToYouCents;
   final int totalYouOweCents;
   final int netCents;
+  final int totalMySpentCents;
+  final int totalMyPaidCents;
+  final List<GroupSpendStat> groupSpendStats;
   final List<FriendBalance> friendBalances;
   final List<ActivityItem> recentActivity;
 
@@ -364,6 +453,9 @@ class OverallSummary {
     required this.totalOwedToYouCents,
     required this.totalYouOweCents,
     required this.netCents,
+    this.totalMySpentCents = 0,
+    this.totalMyPaidCents = 0,
+    this.groupSpendStats = const [],
     required this.friendBalances,
     required this.recentActivity,
   });
@@ -375,10 +467,16 @@ class OverallSummary {
     final activity = (json['recentActivity'] as List<dynamic>? ?? [])
         .map((e) => ActivityItem.fromJson(e as Map<String, dynamic>))
         .toList();
+    final stats = (json['groupSpendStats'] as List<dynamic>? ?? [])
+        .map((e) => GroupSpendStat.fromJson(e as Map<String, dynamic>))
+        .toList();
     return OverallSummary(
       totalOwedToYouCents: (json['totalOwedToYouCents'] as num?)?.toInt() ?? 0,
       totalYouOweCents: (json['totalYouOweCents'] as num?)?.toInt() ?? 0,
       netCents: (json['netCents'] as num?)?.toInt() ?? 0,
+      totalMySpentCents: (json['totalMySpentCents'] as num?)?.toInt() ?? 0,
+      totalMyPaidCents: (json['totalMyPaidCents'] as num?)?.toInt() ?? 0,
+      groupSpendStats: stats,
       friendBalances: friends,
       recentActivity: activity,
     );

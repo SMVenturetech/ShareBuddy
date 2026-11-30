@@ -112,7 +112,7 @@ async function authenticate(request: Request, env: Env): Promise<PublicUser | nu
   if (!payload) return null;
 
   const user = await env.DB.prepare(
-    "SELECT id, name, email FROM users WHERE id = ? AND password_hash != 'DELETED'"
+    "SELECT id, name, email, avatar_data AS avatarData FROM users WHERE id = ? AND password_hash != 'DELETED'"
   )
     .bind(payload.sub)
     .first<PublicUser>();
@@ -125,6 +125,17 @@ async function isGroupMember(db: D1Database, groupId: string, userId: string): P
     .bind(groupId, userId)
     .first<{ ok: number }>();
   return Boolean(row);
+}
+
+async function getGroupAccess(
+  db: D1Database,
+  groupId: string,
+  userId: string
+): Promise<{ group: GroupRow; isMember: boolean } | null> {
+  const group = await db.prepare('SELECT * FROM groups WHERE id = ?').bind(groupId).first<GroupRow>();
+  if (!group) return null;
+  const isMember = await isGroupMember(db, groupId, userId);
+  return { group, isMember };
 }
 
 async function parseAndValidateExpense(
@@ -213,7 +224,7 @@ async function loadGroupDetails(db: D1Database, groupId: string) {
 
   const membersRes = await db
     .prepare(
-      `SELECT u.id, u.name, u.email
+      `SELECT u.id, u.name, u.email, u.avatar_data AS avatarData
        FROM group_members gm
        JOIN users u ON u.id = gm.user_id
        WHERE gm.group_id = ?
@@ -301,6 +312,11 @@ async function loadGroupDetails(db: D1Database, groupId: string) {
       currency: group.currency,
       inviteCode: group.invite_code,
       createdBy: group.created_by,
+      createdByName: memberNameById.get(group.created_by) ?? 'Creator',
+      status: group.status || 'active',
+      completedAt: group.completed_at ?? null,
+      completedBy: group.completed_by ?? null,
+      completedByName: group.completed_by ? memberNameById.get(group.completed_by) ?? null : null,
       createdAt: group.created_at,
     },
     members,
@@ -354,7 +370,7 @@ export default {
           .bind(id, name, email, passwordHash, now)
           .run();
 
-        const user: PublicUser = { id, name, email };
+        const user: PublicUser = { id, name, email, avatarData: null };
         const token = await signJwt(user, env.JWT_SECRET);
         return json({ token, user }, 201);
       }
@@ -375,7 +391,12 @@ export default {
           return errorJson('Invalid email or password.', 401);
         }
 
-        const user: PublicUser = { id: userRow.id, name: userRow.name, email: userRow.email };
+        const user: PublicUser = {
+          id: userRow.id,
+          name: userRow.name,
+          email: userRow.email,
+          avatarData: userRow.avatar_data ?? null,
+        };
         const token = await signJwt(user, env.JWT_SECRET);
         return json({ token, user });
       }
@@ -504,6 +525,38 @@ export default {
         return json({ user: currentUser });
       }
 
+      if (method === 'PUT' && path === '/api/auth/me') {
+        const body = await readBody<{ name?: string; avatarData?: string | null }>(request);
+        const name = body?.name?.trim() ?? currentUser.name;
+        if (name.length < 2) {
+          return errorJson('Name must be at least 2 characters.');
+        }
+
+        let avatarData: string | null = currentUser.avatarData ?? null;
+        if (body && 'avatarData' in body) {
+          if (body.avatarData === null || body.avatarData === '') {
+            avatarData = null;
+          } else if (typeof body.avatarData === 'string') {
+            if (body.avatarData.length > 80_000) {
+              return errorJson('Profile photo is too large. Please pick a smaller image.');
+            }
+            avatarData = body.avatarData;
+          }
+        }
+
+        await env.DB.prepare('UPDATE users SET name = ?, avatar_data = ? WHERE id = ?')
+          .bind(name, avatarData, currentUser.id)
+          .run();
+
+        const updated: PublicUser = {
+          id: currentUser.id,
+          name,
+          email: currentUser.email,
+          avatarData,
+        };
+        return json({ user: updated });
+      }
+
       if (method === 'DELETE' && path === '/api/auth/me') {
         await env.DB.prepare('DELETE FROM password_resets WHERE user_id = ?')
           .bind(currentUser.id)
@@ -576,19 +629,38 @@ export default {
             const details = await loadGroupDetails(env.DB, g.id);
             const myBalance =
               details?.balances.find((b) => b.userId === currentUser.id)?.netCents ?? 0;
+            const totalGroupSpendCents = (details?.expenses ?? []).reduce(
+              (acc, e) => acc + e.amountCents,
+              0
+            );
+            const myShareCents = (details?.expenses ?? []).reduce((acc, e) => {
+              const s = e.splits.find((sp) => sp.userId === currentUser.id);
+              return acc + (s?.shareCents ?? 0);
+            }, 0);
+            const myPaidCents = (details?.expenses ?? [])
+              .filter((e) => e.paidBy === currentUser.id)
+              .reduce((acc, e) => acc + e.amountCents, 0);
+
             return {
               id: g.id,
               name: g.name,
               currency: g.currency,
               inviteCode: g.invite_code,
               createdBy: g.created_by,
+              status: g.status || 'active',
+              completedAt: g.completed_at ?? null,
+              completedBy: g.completed_by ?? null,
               createdAt: g.created_at,
               memberCount: details?.members.length ?? 1,
               myNetCents: myBalance,
-              members: (details?.members ?? []).slice(0, 5).map((m) => ({
+              totalGroupSpendCents,
+              myShareCents,
+              myPaidCents,
+              members: (details?.members ?? []).map((m) => ({
                 id: m.id,
                 name: m.name,
                 email: m.email,
+                avatarData: m.avatarData ?? null,
               })),
             };
           })
@@ -609,10 +681,31 @@ export default {
 
         let totalOwedToYouCents = 0;
         let totalYouOweCents = 0;
+        let totalMySpentCents = 0;
+        let totalMyPaidCents = 0;
         const perCurrency = new Map<string, number>();
+        const groupSpendStats: Array<{
+          groupId: string;
+          groupName: string;
+          currency: string;
+          status: string;
+          totalGroupSpendCents: number;
+          myShareCents: number;
+          myPaidCents: number;
+          memberCount: number;
+          avgPerHeadCents: number;
+        }> = [];
         const friendNetMap = new Map<
           string,
-          { userId: string; name: string; email: string; netCents: number; currency: string; defaultGroupId: string }
+          {
+            userId: string;
+            name: string;
+            email: string;
+            avatarData: string | null;
+            netCents: number;
+            currency: string;
+            defaultGroupId: string;
+          }
         >();
         const recentActivity: Array<{
           id: string;
@@ -637,6 +730,31 @@ export default {
           if (myNet < 0) totalYouOweCents += -myNet;
           perCurrency.set(g.currency, (perCurrency.get(g.currency) ?? 0) + myNet);
 
+          const groupTotal = details.expenses.reduce((acc, e) => acc + e.amountCents, 0);
+          const groupMyShare = details.expenses.reduce((acc, e) => {
+            const s = e.splits.find((sp) => sp.userId === currentUser.id);
+            return acc + (s?.shareCents ?? 0);
+          }, 0);
+          const groupMyPaid = details.expenses
+            .filter((e) => e.paidBy === currentUser.id)
+            .reduce((acc, e) => acc + e.amountCents, 0);
+
+          totalMySpentCents += groupMyShare;
+          totalMyPaidCents += groupMyPaid;
+
+          const memberCount = details.members.length || 1;
+          groupSpendStats.push({
+            groupId: g.id,
+            groupName: g.name,
+            currency: g.currency,
+            status: g.status || 'active',
+            totalGroupSpendCents: groupTotal,
+            myShareCents: groupMyShare,
+            myPaidCents: groupMyPaid,
+            memberCount,
+            avgPerHeadCents: Math.round(groupTotal / memberCount),
+          });
+
           for (const m of details.members) {
             if (m.id === currentUser.id) continue;
             if (!friendNetMap.has(m.id)) {
@@ -644,6 +762,7 @@ export default {
                 userId: m.id,
                 name: m.name,
                 email: m.email,
+                avatarData: m.avatarData ?? null,
                 netCents: 0,
                 currency: g.currency,
                 defaultGroupId: g.id,
@@ -662,7 +781,7 @@ export default {
             }
           }
 
-          for (const e of details.expenses.slice(0, 10)) {
+          for (const e of details.expenses.slice(0, 50)) {
             const myShare = e.splits
               .filter((s) => s.userId === currentUser.id)
               .reduce((acc, s) => acc + s.shareCents, 0);
@@ -697,7 +816,7 @@ export default {
             });
           }
 
-          for (const s of details.settlements.slice(0, 10)) {
+          for (const s of details.settlements.slice(0, 25)) {
             const impactType: 'settled_paid' | 'settled_received' | 'not_involved' =
               s.fromUserId === currentUser.id
                 ? 'settled_paid'
@@ -728,9 +847,12 @@ export default {
           totalOwedToYouCents,
           totalYouOweCents,
           netCents: totalOwedToYouCents - totalYouOweCents,
+          totalMySpentCents,
+          totalMyPaidCents,
+          groupSpendStats,
           currencyTotals: Object.fromEntries(perCurrency.entries()),
           friendBalances: Array.from(friendNetMap.values()),
-          recentActivity: recentActivity.slice(0, 30),
+          recentActivity: recentActivity.slice(0, 200),
         });
       }
 
@@ -780,6 +902,9 @@ export default {
           .bind(inviteCode)
           .first<GroupRow>();
         if (!group) return errorJson('Invalid invite code.', 404);
+        if (group.status === 'completed') {
+          return errorJson('This group is completed and locked for history.', 403);
+        }
 
         const alreadyMember = await isGroupMember(env.DB, group.id, currentUser.id);
         if (!alreadyMember) {
@@ -812,17 +937,59 @@ export default {
         return json(details);
       }
 
+      const completeMatch = path.match(/^\/api\/groups\/([^/]+)\/complete$/);
+      if (completeMatch && method === 'POST') {
+        const groupId = completeMatch[1];
+        const access = await getGroupAccess(env.DB, groupId, currentUser.id);
+        if (!access) return errorJson('Group not found.', 404);
+        if (!access.isMember) return errorJson('You do not have access to this group.', 403);
+
+        const now = new Date().toISOString();
+        await env.DB.prepare(
+          "UPDATE groups SET status = 'completed', completed_at = ?, completed_by = ? WHERE id = ?"
+        )
+          .bind(now, currentUser.id, groupId)
+          .run();
+
+        return json({ status: 'completed', completedAt: now, completedBy: currentUser.id });
+      }
+
+      const reopenMatch = path.match(/^\/api\/groups\/([^/]+)\/reopen$/);
+      if (reopenMatch && method === 'POST') {
+        const groupId = reopenMatch[1];
+        const access = await getGroupAccess(env.DB, groupId, currentUser.id);
+        if (!access) return errorJson('Group not found.', 404);
+        if (!access.isMember) return errorJson('You do not have access to this group.', 403);
+        if (access.group.created_by !== currentUser.id) {
+          return errorJson('Only the group creator can reopen a completed group.', 403);
+        }
+
+        await env.DB.prepare(
+          "UPDATE groups SET status = 'active', completed_at = NULL, completed_by = NULL WHERE id = ?"
+        )
+          .bind(groupId)
+          .run();
+
+        return json({ status: 'active' });
+      }
+
       const membersMatch = path.match(/^\/api\/groups\/([^/]+)\/members$/);
       if (membersMatch && method === 'POST') {
         const groupId = membersMatch[1];
-        if (!(await isGroupMember(env.DB, groupId, currentUser.id))) {
+        const access = await getGroupAccess(env.DB, groupId, currentUser.id);
+        if (!access || !access.isMember) {
           return errorJson('You do not have access to this group.', 403);
+        }
+        if (access.group.status === 'completed') {
+          return errorJson('This group is completed. Only the group creator can reopen it.', 403);
         }
         const body = await readBody<{ email?: string }>(request);
         const email = body?.email?.trim().toLowerCase() ?? '';
         if (!email) return errorJson('Member email is required.');
 
-        const userToAdd = await env.DB.prepare('SELECT id, name, email FROM users WHERE email = ?')
+        const userToAdd = await env.DB.prepare(
+          "SELECT id, name, email, avatar_data AS avatarData FROM users WHERE email = ? AND password_hash != 'DELETED'"
+        )
           .bind(email)
           .first<PublicUser>();
         if (!userToAdd) {
@@ -849,8 +1016,12 @@ export default {
       const expensesMatch = path.match(/^\/api\/groups\/([^/]+)\/expenses$/);
       if (expensesMatch && method === 'POST') {
         const groupId = expensesMatch[1];
-        if (!(await isGroupMember(env.DB, groupId, currentUser.id))) {
+        const access = await getGroupAccess(env.DB, groupId, currentUser.id);
+        if (!access || !access.isMember) {
           return errorJson('You do not have access to this group.', 403);
+        }
+        if (access.group.status === 'completed') {
+          return errorJson('This group is completed. Only the group creator can reopen it.', 403);
         }
 
         const validated = await parseAndValidateExpense(request, env.DB, groupId);
@@ -892,8 +1063,12 @@ export default {
       const expenseItemMatch = path.match(/^\/api\/groups\/([^/]+)\/expenses\/([^/]+)$/);
       if (expenseItemMatch && method === 'PUT') {
         const [, groupId, expenseId] = expenseItemMatch;
-        if (!(await isGroupMember(env.DB, groupId, currentUser.id))) {
+        const access = await getGroupAccess(env.DB, groupId, currentUser.id);
+        if (!access || !access.isMember) {
           return errorJson('You do not have access to this group.', 403);
+        }
+        if (access.group.status === 'completed') {
+          return errorJson('This group is completed. Only the group creator can reopen it.', 403);
         }
 
         const existing = await env.DB.prepare(
@@ -939,8 +1114,12 @@ export default {
 
       if (expenseItemMatch && method === 'DELETE') {
         const [, groupId, expenseId] = expenseItemMatch;
-        if (!(await isGroupMember(env.DB, groupId, currentUser.id))) {
+        const access = await getGroupAccess(env.DB, groupId, currentUser.id);
+        if (!access || !access.isMember) {
           return errorJson('You do not have access to this group.', 403);
+        }
+        if (access.group.status === 'completed') {
+          return errorJson('This group is completed. Only the group creator can reopen it.', 403);
         }
 
         await env.DB.batch([
@@ -956,8 +1135,12 @@ export default {
       const settlementsMatch = path.match(/^\/api\/groups\/([^/]+)\/settlements$/);
       if (settlementsMatch && method === 'POST') {
         const groupId = settlementsMatch[1];
-        if (!(await isGroupMember(env.DB, groupId, currentUser.id))) {
+        const access = await getGroupAccess(env.DB, groupId, currentUser.id);
+        if (!access || !access.isMember) {
           return errorJson('You do not have access to this group.', 403);
+        }
+        if (access.group.status === 'completed') {
+          return errorJson('This group is completed. Only the group creator can reopen it.', 403);
         }
 
         const body = await readBody<{

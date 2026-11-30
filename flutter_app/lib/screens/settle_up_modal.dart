@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/models.dart';
@@ -9,11 +10,13 @@ class SettleUpTarget {
   final String userId;
   final String name;
   final int netCents; // > 0 => they owe you; < 0 => you owe them
+  final Uint8List? avatarBytes;
 
   const SettleUpTarget({
     required this.userId,
     required this.name,
     required this.netCents,
+    this.avatarBytes,
   });
 
   String get shortName => name.trim().split(RegExp(r'\s+')).first;
@@ -186,12 +189,13 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
     );
     final sym = currencySymbol(selectedGroup.currency);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final colors = AppColors.of(context);
 
     return Container(
       padding: EdgeInsets.only(bottom: bottomInset),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
+      decoration: BoxDecoration(
+        color: colors.card,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
       ),
       child: SingleChildScrollView(
         child: Column(
@@ -210,37 +214,37 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                       width: 36,
                       height: 36,
                       decoration: BoxDecoration(
-                        color: AppPalette.slate100,
+                        color: colors.pillBg,
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: const Icon(Icons.close_rounded, size: 20, color: AppPalette.slate600),
+                      child: Icon(Icons.close_rounded, size: 20, color: colors.textSecondary),
                     ),
                   ),
-                  const Text(
+                  Text(
                     'Record a Payment',
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
-                      color: AppPalette.slate900,
+                      color: colors.textPrimary,
                     ),
                   ),
                   const SizedBox(width: 36),
                 ],
               ),
             ),
-            const Divider(height: 1, color: AppPalette.slate100),
+            Divider(height: 1, color: colors.divider),
             Padding(
               padding: const EdgeInsets.all(20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (_isThirdPartyPair && widget.allMembers != null) ...[
-                    const Text(
+                    Text(
                       'Settlement Between Members',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
-                        color: AppPalette.slate600,
+                        color: colors.textSecondary,
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -253,12 +257,12 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                             decoration: InputDecoration(
                               labelText: 'From',
                               filled: true,
-                              fillColor: AppPalette.slate50,
+                              fillColor: colors.inputFill,
                               contentPadding:
                                   const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(14),
-                                borderSide: const BorderSide(color: AppPalette.slate200),
+                                borderSide: BorderSide(color: colors.border),
                               ),
                             ),
                             items: widget.allMembers!
@@ -294,12 +298,12 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                             decoration: InputDecoration(
                               labelText: 'To',
                               filled: true,
-                              fillColor: AppPalette.slate50,
+                              fillColor: colors.inputFill,
                               contentPadding:
                                   const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(14),
-                                borderSide: const BorderSide(color: AppPalette.slate200),
+                                borderSide: BorderSide(color: colors.border),
                               ),
                             ),
                             items: widget.allMembers!
@@ -322,12 +326,12 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                     ),
                     const SizedBox(height: 16),
                   ] else ...[
-                    const Text(
+                    Text(
                       'Select Friend',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
-                        color: AppPalette.slate600,
+                        color: colors.textSecondary,
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -346,25 +350,21 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                               decoration: BoxDecoration(
-                                color: active ? AppPalette.slate900 : AppPalette.slate50,
+                                color: active ? AppPalette.emerald600 : colors.cardAlt,
                                 borderRadius: BorderRadius.circular(16),
                                 border: Border.all(
-                                  color: active ? AppPalette.slate900 : AppPalette.slate200,
+                                  color: active ? AppPalette.emerald600 : colors.border,
                                 ),
                               ),
                               child: Row(
                                 children: [
-                                  CircleAvatar(
+                                  UserAvatar(
+                                    userId: item.userId,
+                                    name: item.name,
+                                    avatarBytes: item.avatarBytes,
+                                    size: 24,
                                     radius: 12,
-                                    backgroundColor: avatarColorFor(item.userId),
-                                    child: Text(
-                                      initialsOf(item.name),
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
+                                    fontSize: 10,
                                   ),
                                   const SizedBox(width: 8),
                                   Text(
@@ -372,7 +372,7 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700,
-                                      color: active ? Colors.white : AppPalette.slate800,
+                                      color: active ? Colors.white : colors.textPrimary,
                                     ),
                                   ),
                                 ],
@@ -386,7 +386,7 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                     Container(
                       padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
-                        color: AppPalette.slate100,
+                        color: colors.pillBg,
                         borderRadius: BorderRadius.circular(16),
                       ),
                       child: Row(
@@ -413,19 +413,19 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                   Container(
                     padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 16),
                     decoration: BoxDecoration(
-                      color: AppPalette.emerald50,
+                      color: colors.emeraldBg,
                       borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: AppPalette.emerald200),
+                      border: Border.all(color: colors.emeraldBorder),
                     ),
                     child: Column(
                       children: [
-                        const Text(
+                        Text(
                           'SETTLEMENT AMOUNT',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
                             letterSpacing: 0.8,
-                            color: AppPalette.emerald700,
+                            color: colors.emeraldText,
                           ),
                         ),
                         const SizedBox(height: 4),
@@ -437,7 +437,7 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                               style: TextStyle(
                                 fontSize: 28,
                                 fontWeight: FontWeight.w800,
-                                color: AppPalette.emerald600.withOpacity(0.6),
+                                color: colors.emeraldText.withOpacity(0.6),
                               ),
                             ),
                             const SizedBox(width: 4),
@@ -446,10 +446,10 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                                 controller: _amountCtrl,
                                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 34,
                                   fontWeight: FontWeight.w800,
-                                  color: AppPalette.emerald700,
+                                  color: colors.emeraldText,
                                 ),
                                 decoration: const InputDecoration(
                                   hintText: '0.00',
@@ -465,12 +465,12 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  const Text(
+                  Text(
                     'Apply to Group',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: AppPalette.slate600,
+                      color: colors.textSecondary,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -478,15 +478,15 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                     value: _groupId,
                     decoration: InputDecoration(
                       filled: true,
-                      fillColor: AppPalette.slate50,
+                      fillColor: colors.inputFill,
                       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(16),
-                        borderSide: const BorderSide(color: AppPalette.slate200),
+                        borderSide: BorderSide(color: colors.border),
                       ),
                       enabledBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(16),
-                        borderSide: const BorderSide(color: AppPalette.slate200),
+                        borderSide: BorderSide(color: colors.border),
                       ),
                     ),
                     items: widget.groups
@@ -505,15 +505,15 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                     decoration: InputDecoration(
                       hintText: 'Note (optional, e.g. UPI / Cash)',
                       filled: true,
-                      fillColor: AppPalette.slate50,
+                      fillColor: colors.inputFill,
                       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(16),
-                        borderSide: const BorderSide(color: AppPalette.slate200),
+                        borderSide: BorderSide(color: colors.border),
                       ),
                       enabledBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(16),
-                        borderSide: const BorderSide(color: AppPalette.slate200),
+                        borderSide: BorderSide(color: colors.border),
                       ),
                     ),
                   ),
@@ -561,12 +561,13 @@ class _DirectionPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     return GestureDetector(
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
         decoration: BoxDecoration(
-          color: active ? Colors.white : Colors.transparent,
+          color: active ? colors.card : Colors.transparent,
           borderRadius: BorderRadius.circular(12),
           boxShadow: active
               ? [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 4, offset: const Offset(0, 1))]
@@ -580,7 +581,7 @@ class _DirectionPill extends StatelessWidget {
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w700,
-            color: active ? AppPalette.slate900 : AppPalette.slate500,
+            color: active ? colors.textPrimary : colors.textMuted,
           ),
         ),
       ),

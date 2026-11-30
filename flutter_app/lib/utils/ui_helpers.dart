@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -24,6 +25,156 @@ class AppPalette {
   static const amber200 = Color(0xFFFDE68A);
   static const amber600 = Color(0xFFD97706);
   static const amber700 = Color(0xFFB45309);
+}
+
+class AppColors {
+  final bool isDark;
+  final Color bg;
+  final Color card;
+  final Color cardAlt;
+  final Color border;
+  final Color divider;
+  final Color textPrimary;
+  final Color textSecondary;
+  final Color textMuted;
+  final Color inputFill;
+  final Color pillBg;
+  final Color emeraldBg;
+  final Color emeraldBorder;
+  final Color emeraldText;
+  final Color amberBg;
+  final Color amberBorder;
+  final Color amberText;
+  final Color dangerBg;
+  final Color dangerBorder;
+  final Color dangerText;
+
+  const AppColors({
+    required this.isDark,
+    required this.bg,
+    required this.card,
+    required this.cardAlt,
+    required this.border,
+    required this.divider,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.textMuted,
+    required this.inputFill,
+    required this.pillBg,
+    required this.emeraldBg,
+    required this.emeraldBorder,
+    required this.emeraldText,
+    required this.amberBg,
+    required this.amberBorder,
+    required this.amberText,
+    required this.dangerBg,
+    required this.dangerBorder,
+    required this.dangerText,
+  });
+
+  factory AppColors.of(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    if (!isDark) {
+      return const AppColors(
+        isDark: false,
+        bg: AppPalette.slate50,
+        card: Colors.white,
+        cardAlt: AppPalette.slate50,
+        border: AppPalette.slate200,
+        divider: AppPalette.slate100,
+        textPrimary: AppPalette.slate900,
+        textSecondary: AppPalette.slate600,
+        textMuted: AppPalette.slate400,
+        inputFill: AppPalette.slate50,
+        pillBg: AppPalette.slate100,
+        emeraldBg: AppPalette.emerald50,
+        emeraldBorder: AppPalette.emerald200,
+        emeraldText: AppPalette.emerald700,
+        amberBg: AppPalette.amber50,
+        amberBorder: AppPalette.amber200,
+        amberText: AppPalette.amber700,
+        dangerBg: Color(0xFFFFF1F2),
+        dangerBorder: Color(0xFFFECDD3),
+        dangerText: Color(0xFFBE123C),
+      );
+    }
+    return const AppColors(
+      isDark: true,
+      bg: Color(0xFF0B1120),
+      card: Color(0xFF131C31),
+      cardAlt: Color(0xFF1A2540),
+      border: Color(0xFF26334D),
+      divider: Color(0xFF1E293B),
+      textPrimary: Color(0xFFF1F5F9),
+      textSecondary: Color(0xFFCBD5E1),
+      textMuted: Color(0xFF94A3B8),
+      inputFill: Color(0xFF0F172A),
+      pillBg: Color(0xFF1E293B),
+      emeraldBg: Color(0xFF064E3B),
+      emeraldBorder: Color(0xFF047857),
+      emeraldText: Color(0xFF6EE7B7),
+      amberBg: Color(0xFF451A03),
+      amberBorder: Color(0xFFB45309),
+      amberText: Color(0xFFFCD34D),
+      dangerBg: Color(0xFF4C0519),
+      dangerBorder: Color(0xFF9F1239),
+      dangerText: Color(0xFFFDA4AF),
+    );
+  }
+}
+
+class UserAvatar extends StatelessWidget {
+  final String userId;
+  final String name;
+  final Uint8List? avatarBytes;
+  final double size;
+  final double radius;
+  final double fontSize;
+  final Color? fallbackBg;
+
+  const UserAvatar({
+    super.key,
+    required this.userId,
+    required this.name,
+    this.avatarBytes,
+    this.size = 42,
+    this.radius = 14,
+    this.fontSize = 13,
+    this.fallbackBg,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (avatarBytes != null && avatarBytes!.isNotEmpty) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Image.memory(
+          avatarBytes!,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+        ),
+      );
+    }
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: fallbackBg ?? avatarColorFor(userId),
+        borderRadius: BorderRadius.circular(radius),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        initialsOf(name),
+        style: TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.w700,
+          fontSize: fontSize,
+        ),
+      ),
+    );
+  }
 }
 
 class CategoryVisual {

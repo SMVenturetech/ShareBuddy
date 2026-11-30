@@ -1,5 +1,8 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import '../models/models.dart';
 import '../state/app_providers.dart';
 import '../utils/split_utils.dart';
@@ -19,6 +22,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   int _tabIndex = 0; // 0: Home, 1: Friends, 2: Activity, 3: Account
   String _searchQuery = '';
   String _activityFilter = 'all'; // 'all' | 'lent' | 'borrowed'
+  final Set<String> _collapsedActivityGroups = {};
 
   Future<void> _refreshAll() async {
     ref.invalidate(groupsProvider);
@@ -243,18 +247,198 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  Future<void> _openEditProfileSheet(AppUser user) async {
+    final nameCtrl = TextEditingController(text: user.name);
+    String? avatarData = user.avatarData;
+    Uint8List? previewBytes = user.avatarBytes;
+    bool updateAvatar = false;
+    bool saving = false;
+    String? err;
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final colors = AppColors.of(ctx);
+          final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
+          return Container(
+            padding: EdgeInsets.fromLTRB(20, 16, 20, bottomInset + 24),
+            decoration: BoxDecoration(
+              color: colors.card,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Edit Profile',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: saving ? null : () => Navigator.pop(ctx, false),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Center(
+                  child: Column(
+                    children: [
+                      UserAvatar(
+                        userId: user.id,
+                        name: nameCtrl.text.trim().isNotEmpty ? nameCtrl.text.trim() : user.name,
+                        avatarBytes: previewBytes,
+                        size: 76,
+                        radius: 24,
+                        fontSize: 22,
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          TextButton.icon(
+                            onPressed: saving
+                                ? null
+                                : () async {
+                                    try {
+                                      final picked = await ImagePicker().pickImage(
+                                        source: ImageSource.gallery,
+                                        maxWidth: 180,
+                                        maxHeight: 180,
+                                        imageQuality: 70,
+                                      );
+                                      if (picked == null) return;
+                                      final bytes = await picked.readAsBytes();
+                                      final b64 = base64Encode(bytes);
+                                      setSheetState(() {
+                                        previewBytes = bytes;
+                                        avatarData = b64;
+                                        updateAvatar = true;
+                                        err = null;
+                                      });
+                                    } catch (e) {
+                                      setSheetState(() => err = 'Could not load image: $e');
+                                    }
+                                  },
+                            icon: const Icon(Icons.photo_library_outlined, size: 17),
+                            label: const Text('Choose Photo'),
+                          ),
+                          if (previewBytes != null)
+                            TextButton(
+                              onPressed: saving
+                                  ? null
+                                  : () => setSheetState(() {
+                                        previewBytes = null;
+                                        avatarData = null;
+                                        updateAvatar = true;
+                                      }),
+                              child: Text('Remove', style: TextStyle(color: colors.dangerText)),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: nameCtrl,
+                  textCapitalization: TextCapitalization.words,
+                  onChanged: (_) => setSheetState(() {}),
+                  decoration: InputDecoration(
+                    labelText: 'Full Name',
+                    filled: true,
+                    fillColor: colors.inputFill,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide(color: colors.border),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide(color: colors.border),
+                    ),
+                  ),
+                ),
+                if (err != null) ...[
+                  const SizedBox(height: 10),
+                  Text(err!, style: TextStyle(color: colors.dangerText, fontSize: 12)),
+                ],
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          final trimmed = nameCtrl.text.trim();
+                          if (trimmed.length < 2) {
+                            setSheetState(() => err = 'Name must be at least 2 characters.');
+                            return;
+                          }
+                          setSheetState(() {
+                            saving = true;
+                            err = null;
+                          });
+                          try {
+                            await ref.read(authProvider.notifier).updateProfile(
+                                  name: trimmed,
+                                  avatarData: avatarData,
+                                  updateAvatar: updateAvatar,
+                                );
+                            ref.invalidate(groupsProvider);
+                            ref.invalidate(summaryProvider);
+                            if (ctx.mounted) Navigator.pop(ctx, true);
+                          } catch (e) {
+                            setSheetState(() {
+                              saving = false;
+                              err = e.toString();
+                            });
+                          }
+                        },
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppPalette.emerald600,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  ),
+                  child: Text(
+                    saving ? 'Saving...' : 'Save Profile',
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+
+    if (saved == true) {
+      _showToast('Profile updated!');
+    }
+  }
+
   Future<void> _openGlobalAddExpense(List<GroupSummary> groups, AppUser? user) async {
     if (user == null) return;
-    if (groups.isEmpty) {
-      _showToast('Create or join a group first to add an expense.');
-      _showCreateGroupDialog();
+    final activeGroups = groups.where((g) => !g.isCompleted).toList();
+    if (activeGroups.isEmpty) {
+      _showToast('Create or join an active group first to add an expense.');
+      if (groups.isEmpty) _showCreateGroupDialog();
       return;
     }
     final added = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => AddExpenseScreen(
-          groups: groups,
-          initialGroupId: groups.first.id,
+          groups: activeGroups,
+          initialGroupId: activeGroups.first.id,
           currentUserId: user.id,
         ),
       ),
@@ -273,22 +457,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     int? suggestedCents,
   }) async {
     if (user == null) return;
+    final activeGroups = groups.where((g) => !g.isCompleted).toList();
     final friends = summary?.friendBalances ?? [];
-    if (groups.isEmpty || friends.isEmpty) {
-      _showToast('Add a friend to a group first before recording a settlement.');
+    if (activeGroups.isEmpty || friends.isEmpty) {
+      _showToast('No active groups with friends available to settle.');
       return;
     }
 
     final targets = friends
-        .map((f) => SettleUpTarget(userId: f.userId, name: f.name, netCents: f.netCents))
+        .map((f) => SettleUpTarget(
+              userId: f.userId,
+              name: f.name,
+              netCents: f.netCents,
+              avatarBytes: f.avatarBytes,
+            ))
         .toList();
+
+    final initialGid = (groupId != null && activeGroups.any((g) => g.id == groupId))
+        ? groupId
+        : activeGroups.first.id;
 
     final settled = await showSettleUpSheet(
       context: context,
       currentUserId: user.id,
-      groups: groups,
+      groups: activeGroups,
       targets: targets,
-      initialGroupId: groupId ?? groups.first.id,
+      initialGroupId: initialGid,
       initialTargetUserId: targetUserId,
       suggestedCents: suggestedCents,
     );
@@ -302,12 +496,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final user = ref.watch(authProvider).user;
     final groupsAsync = ref.watch(groupsProvider);
     final summaryAsync = ref.watch(summaryProvider);
+    final colors = AppColors.of(context);
 
     final groups = groupsAsync.valueOrNull ?? const <GroupSummary>[];
     final summary = summaryAsync.valueOrNull;
 
     return Scaffold(
-      backgroundColor: AppPalette.slate50,
+      backgroundColor: colors.bg,
       body: IndexedStack(
         index: _tabIndex,
         children: [
@@ -332,12 +527,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     AsyncValue<OverallSummary?> summaryAsync,
   ) {
     final groups = groupsAsync.valueOrNull ?? const <GroupSummary>[];
+    final activeGroups = groups.where((g) => !g.isCompleted).toList();
+    final completedGroups = groups.where((g) => g.isCompleted).toList();
     final summary = summaryAsync.valueOrNull;
     final netCents = summary?.netCents ?? 0;
     final owedToYou = summary?.totalOwedToYouCents ?? 0;
     final youOwe = summary?.totalYouOweCents ?? 0;
     final isPositive = netCents >= 0;
     final primaryCurrency = groups.isNotEmpty ? groups.first.currency : 'INR';
+    final colors = AppColors.of(context);
 
     return SafeArea(
       bottom: false,
@@ -352,41 +550,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               children: [
                 Row(
                   children: [
-                    Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: AppPalette.slate900,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        initialsOf(user?.name ?? 'SB'),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14,
-                        ),
-                      ),
+                    UserAvatar(
+                      userId: user?.id ?? 'u',
+                      name: user?.name ?? 'XP',
+                      avatarBytes: user?.avatarBytes,
+                      size: 42,
+                      radius: 14,
+                      fontSize: 14,
                     ),
                     const SizedBox(width: 12),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
+                        Text(
                           'Welcome back,',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
-                            color: AppPalette.slate500,
+                            color: colors.textMuted,
                           ),
                         ),
                         Text(
                           user?.name ?? 'XpenseSplit',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.w700,
-                            color: AppPalette.slate900,
+                            color: colors.textPrimary,
                           ),
                         ),
                       ],
@@ -394,7 +583,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ],
                 ),
                 InkWell(
-                  onTap: () => _showToast('All balances are synced with Cloudflare D1!'),
+                  onTap: () => _showToast('All balances are synced with cloud.'),
                   borderRadius: BorderRadius.circular(14),
                   child: Stack(
                     children: [
@@ -402,12 +591,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         width: 42,
                         height: 42,
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: colors.card,
                           borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: AppPalette.slate200),
+                          border: Border.all(color: colors.border),
                         ),
-                        child: const Icon(Icons.notifications_none_rounded,
-                            color: AppPalette.slate600),
+                        child: Icon(Icons.notifications_none_rounded,
+                            color: colors.textSecondary),
                       ),
                       Positioned(
                         top: 10,
@@ -418,7 +607,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           decoration: BoxDecoration(
                             color: AppPalette.emerald600,
                             shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 1.5),
+                            border: Border.all(color: colors.card, width: 1.5),
                           ),
                         ),
                       ),
@@ -433,9 +622,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: colors.card,
                 borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: AppPalette.slate200),
+                border: Border.all(color: colors.border),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -447,13 +636,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
+                            Text(
                               'TOTAL NET BALANCE',
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
                                 letterSpacing: 0.8,
-                                color: AppPalette.slate400,
+                                color: colors.textMuted,
                               ),
                             ),
                             const SizedBox(height: 4),
@@ -466,7 +655,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 fontWeight: FontWeight.w800,
                                 letterSpacing: -0.5,
                                 color: netCents == 0
-                                    ? AppPalette.slate800
+                                    ? colors.textPrimary
                                     : (isPositive ? AppPalette.emerald600 : AppPalette.amber600),
                               ),
                             ),
@@ -477,10 +666,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   : (isPositive
                                       ? 'Overall, you are owed ${formatCents(netCents, currency: primaryCurrency)}'
                                       : 'Overall, you owe ${formatCents(netCents, currency: primaryCurrency)}'),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w500,
-                                color: AppPalette.slate500,
+                                color: colors.textSecondary,
                               ),
                             ),
                           ],
@@ -489,7 +678,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       FilledButton(
                         onPressed: () => _openGlobalSettleUp(groups, summary, user),
                         style: FilledButton.styleFrom(
-                          backgroundColor: AppPalette.slate900,
+                          backgroundColor: AppPalette.emerald600,
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -508,9 +697,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         child: Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: AppPalette.amber50,
+                            color: colors.amberBg,
                             borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: AppPalette.amber200),
+                            border: Border.all(color: colors.amberBorder),
                           ),
                           child: Row(
                             children: [
@@ -518,33 +707,33 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 width: 34,
                                 height: 34,
                                 decoration: BoxDecoration(
-                                  color: AppPalette.amber100,
+                                  color: AppPalette.amber600.withOpacity(0.16),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
-                                child: const Icon(Icons.north_east_rounded,
-                                    size: 18, color: AppPalette.amber700),
+                                child: Icon(Icons.north_east_rounded,
+                                    size: 18, color: colors.amberText),
                               ),
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const Text(
+                                    Text(
                                       'YOU OWE',
                                       style: TextStyle(
                                         fontSize: 10,
                                         fontWeight: FontWeight.w700,
-                                        color: AppPalette.amber700,
+                                        color: colors.amberText,
                                       ),
                                     ),
                                     Text(
                                       formatCents(youOwe, currency: primaryCurrency),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 14,
                                         fontWeight: FontWeight.w700,
-                                        color: AppPalette.amber700,
+                                        color: colors.amberText,
                                       ),
                                     ),
                                   ],
@@ -559,9 +748,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         child: Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: AppPalette.emerald50,
+                            color: colors.emeraldBg,
                             borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: AppPalette.emerald200),
+                            border: Border.all(color: colors.emeraldBorder),
                           ),
                           child: Row(
                             children: [
@@ -569,33 +758,33 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 width: 34,
                                 height: 34,
                                 decoration: BoxDecoration(
-                                  color: AppPalette.emerald100,
+                                  color: AppPalette.emerald600.withOpacity(0.16),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
-                                child: const Icon(Icons.south_west_rounded,
-                                    size: 18, color: AppPalette.emerald700),
+                                child: Icon(Icons.south_west_rounded,
+                                    size: 18, color: colors.emeraldText),
                               ),
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const Text(
+                                    Text(
                                       'YOU ARE OWED',
                                       style: TextStyle(
                                         fontSize: 10,
                                         fontWeight: FontWeight.w700,
-                                        color: AppPalette.emerald700,
+                                        color: colors.emeraldText,
                                       ),
                                     ),
                                     Text(
                                       formatCents(owedToYou, currency: primaryCurrency),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 14,
                                         fontWeight: FontWeight.w700,
-                                        color: AppPalette.emerald700,
+                                        color: colors.emeraldText,
                                       ),
                                     ),
                                   ],
@@ -617,11 +806,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'Your Groups (${groups.length})',
-                  style: const TextStyle(
+                  'Active Groups (${activeGroups.length})',
+                  style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
-                    color: AppPalette.slate900,
+                    color: colors.textPrimary,
                   ),
                 ),
                 Row(
@@ -631,7 +820,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       icon: const Icon(Icons.vpn_key_rounded, size: 15),
                       label: const Text('Join', style: TextStyle(fontSize: 12)),
                       style: TextButton.styleFrom(
-                        foregroundColor: AppPalette.slate600,
+                        foregroundColor: colors.textSecondary,
                         visualDensity: VisualDensity.compact,
                       ),
                     ),
@@ -658,9 +847,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               error: (err, _) => Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: colors.card,
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: AppPalette.slate200),
+                  border: Border.all(color: colors.border),
                 ),
                 child: Column(
                   children: [
@@ -675,23 +864,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   return Container(
                     padding: const EdgeInsets.all(24),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: colors.card,
                       borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: AppPalette.slate200),
+                      border: Border.all(color: colors.border),
                     ),
                     child: Column(
                       children: [
                         const Text('🌴', style: TextStyle(fontSize: 34)),
                         const SizedBox(height: 8),
-                        const Text(
+                        Text(
                           'No groups yet',
-                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                            color: colors.textPrimary,
+                          ),
                         ),
                         const SizedBox(height: 4),
-                        const Text(
+                        Text(
                           'Create a group or join one with a 6-character invite code.',
                           textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 12, color: AppPalette.slate500),
+                          style: TextStyle(fontSize: 12, color: colors.textMuted),
                         ),
                         const SizedBox(height: 14),
                         Row(
@@ -715,164 +908,116 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   );
                 }
 
-                return SizedBox(
-                  height: 184,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: items.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 12),
-                    itemBuilder: (_, idx) {
-                      final g = items[idx];
-                      final grad = groupGradientFor(g.id);
-                      final emoji = groupEmojiFor(g.name, g.id);
-                      final bal = g.myNetCents;
-
-                      return InkWell(
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => GroupDetailScreen(groupId: g.id)),
-                          );
-                        },
-                        borderRadius: BorderRadius.circular(24),
-                        child: Container(
-                          width: 188,
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(24),
-                            border: Border.all(color: AppPalette.slate200),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Container(
-                                    width: 44,
-                                    height: 44,
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        colors: grad,
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                      ),
-                                      borderRadius: BorderRadius.circular(14),
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (activeGroups.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.all(18),
+                        decoration: BoxDecoration(
+                          color: colors.card,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: colors.border),
+                        ),
+                        child: Text(
+                          'All your trips are marked Completed! Tap + New to start a new group.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12, color: colors.textMuted),
+                        ),
+                      )
+                    else
+                      SizedBox(
+                        height: 184,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: activeGroups.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 12),
+                          itemBuilder: (_, idx) => _buildGroupCard(activeGroups[idx], colors),
+                        ),
+                      ),
+                    if (completedGroups.isNotEmpty) ...[
+                      const SizedBox(height: 22),
+                      Text(
+                        'Completed Trips (${completedGroups.length})',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Container(
+                        decoration: BoxDecoration(
+                          color: colors.card,
+                          borderRadius: BorderRadius.circular(24),
+                          border: Border.all(color: colors.border),
+                        ),
+                        child: Column(
+                          children: [
+                            for (var i = 0; i < completedGroups.length; i++) ...[
+                              if (i > 0) Divider(height: 1, color: colors.divider),
+                              ListTile(
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          GroupDetailScreen(groupId: completedGroups[i].id),
                                     ),
-                                    alignment: Alignment.center,
-                                    child: Text(emoji, style: const TextStyle(fontSize: 20)),
-                                  ),
-                                  SizedBox(
-                                    width: 68,
-                                    height: 24,
-                                    child: Stack(
-                                      alignment: Alignment.centerRight,
-                                      children: [
-                                        for (var i = 0; i < g.members.take(3).length; i++)
-                                          Positioned(
-                                            right: i * 16.0,
-                                            child: Container(
-                                              width: 24,
-                                              height: 24,
-                                              decoration: BoxDecoration(
-                                                color: avatarColorFor(g.members[i].id),
-                                                shape: BoxShape.circle,
-                                                border: Border.all(color: Colors.white, width: 1.5),
-                                              ),
-                                              alignment: Alignment.center,
-                                              child: Text(
-                                                initialsOf(g.members[i].name),
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 9,
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                      ],
+                                  );
+                                },
+                                leading: Container(
+                                  width: 42,
+                                  height: 42,
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: groupGradientFor(completedGroups[i].id),
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
                                     ),
+                                    borderRadius: BorderRadius.circular(14),
                                   ),
-                                ],
-                              ),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    g.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppPalette.slate900,
-                                    ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    groupEmojiFor(
+                                        completedGroups[i].name, completedGroups[i].id),
+                                    style: const TextStyle(fontSize: 18),
                                   ),
-                                  Text(
-                                    '${g.memberCount} members • ${g.inviteCode}',
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      color: AppPalette.slate400,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              Container(
-                                width: double.infinity,
-                                padding: const EdgeInsets.only(top: 8),
-                                decoration: const BoxDecoration(
-                                  border: Border(top: BorderSide(color: AppPalette.slate100)),
                                 ),
-                                child: bal == 0
-                                    ? const Row(
-                                        children: [
-                                          Icon(Icons.check_circle_outline_rounded,
-                                              size: 14, color: AppPalette.slate400),
-                                          SizedBox(width: 4),
-                                          Text(
-                                            'Settled up',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w600,
-                                              color: AppPalette.slate400,
-                                            ),
-                                          ),
-                                        ],
-                                      )
-                                    : Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            bal > 0 ? 'YOU ARE OWED' : 'YOU OWE',
-                                            style: TextStyle(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w700,
-                                              color: bal > 0
-                                                  ? AppPalette.emerald600
-                                                  : AppPalette.amber600,
-                                            ),
-                                          ),
-                                          Text(
-                                            formatCents(bal.abs(), currency: g.currency),
-                                            style: TextStyle(
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.w700,
-                                              color: bal > 0
-                                                  ? AppPalette.emerald600
-                                                  : AppPalette.amber600,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
+                                title: Text(
+                                  completedGroups[i].name,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: colors.textPrimary,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '${completedGroups[i].memberCount} members • Total ${formatCents(completedGroups[i].totalGroupSpendCents, currency: completedGroups[i].currency)}',
+                                  style: TextStyle(fontSize: 11, color: colors.textMuted),
+                                ),
+                                trailing: Container(
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: colors.pillBg,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    'Completed',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: colors.textSecondary,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ],
-                          ),
+                          ],
                         ),
-                      );
-                    },
-                  ),
+                      ),
+                    ],
+                  ],
                 );
               },
             ),
@@ -882,12 +1027,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
+                Text(
                   'Recent Activity',
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
-                    color: AppPalette.slate900,
+                    color: colors.textPrimary,
                   ),
                 ),
                 TextButton(
@@ -911,6 +1056,149 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  Widget _buildGroupCard(GroupSummary g, AppColors colors) {
+    final grad = groupGradientFor(g.id);
+    final emoji = groupEmojiFor(g.name, g.id);
+    final bal = g.myNetCents;
+
+    return InkWell(
+      onTap: () {
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => GroupDetailScreen(groupId: g.id)),
+        );
+      },
+      borderRadius: BorderRadius.circular(24),
+      child: Container(
+        width: 188,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: colors.card,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: colors.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: grad,
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(emoji, style: const TextStyle(fontSize: 20)),
+                ),
+                SizedBox(
+                  width: 68,
+                  height: 24,
+                  child: Stack(
+                    alignment: Alignment.centerRight,
+                    children: [
+                      for (var i = 0; i < g.members.take(3).length; i++)
+                        Positioned(
+                          right: i * 16.0,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(color: colors.card, width: 1.5),
+                            ),
+                            child: UserAvatar(
+                              userId: g.members[i].id,
+                              name: g.members[i].name,
+                              avatarBytes: g.members[i].avatarBytes,
+                              size: 22,
+                              radius: 11,
+                              fontSize: 9,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  g.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: colors.textPrimary,
+                  ),
+                ),
+                Text(
+                  '${g.memberCount} members • ${g.inviteCode}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: colors.textMuted,
+                  ),
+                ),
+              ],
+            ),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.only(top: 8),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: colors.divider)),
+              ),
+              child: bal == 0
+                  ? Row(
+                      children: [
+                        Icon(Icons.check_circle_outline_rounded,
+                            size: 14, color: colors.textMuted),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Settled up',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: colors.textMuted,
+                          ),
+                        ),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          bal > 0 ? 'YOU ARE OWED' : 'YOU OWE',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: bal > 0 ? AppPalette.emerald600 : AppPalette.amber600,
+                          ),
+                        ),
+                        Text(
+                          formatCents(bal.abs(), currency: g.currency),
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: bal > 0 ? AppPalette.emerald600 : AppPalette.amber600,
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   // ---- TAB 1: FRIENDS & BALANCES ----
   Widget _buildFriendsTab(
     List<GroupSummary> groups,
@@ -920,6 +1208,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final friends = (summary?.friendBalances ?? [])
         .where((f) => f.name.toLowerCase().contains(_searchQuery.toLowerCase()))
         .toList();
+    final colors = AppColors.of(context);
 
     return SafeArea(
       bottom: false,
@@ -928,45 +1217,45 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
           children: [
-            const Text(
+            Text(
               'Friends & Balances',
               style: TextStyle(
                 fontSize: 20,
                 fontWeight: FontWeight.w800,
-                color: AppPalette.slate900,
+                color: colors.textPrimary,
               ),
             ),
             const SizedBox(height: 2),
-            const Text(
+            Text(
               'Track individual balances and settle up in one tap',
-              style: TextStyle(fontSize: 12, color: AppPalette.slate500),
+              style: TextStyle(fontSize: 12, color: colors.textMuted),
             ),
             const SizedBox(height: 16),
             TextField(
               onChanged: (v) => setState(() => _searchQuery = v),
               decoration: InputDecoration(
                 hintText: 'Search friends by name...',
-                hintStyle: const TextStyle(color: AppPalette.slate400, fontSize: 14),
-                prefixIcon: const Icon(Icons.search_rounded, color: AppPalette.slate400),
+                hintStyle: TextStyle(color: colors.textMuted, fontSize: 14),
+                prefixIcon: Icon(Icons.search_rounded, color: colors.textMuted),
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: colors.card,
                 contentPadding: const EdgeInsets.symmetric(vertical: 14),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(18),
-                  borderSide: const BorderSide(color: AppPalette.slate200),
+                  borderSide: BorderSide(color: colors.border),
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(18),
-                  borderSide: const BorderSide(color: AppPalette.slate200),
+                  borderSide: BorderSide(color: colors.border),
                 ),
               ),
             ),
             const SizedBox(height: 16),
             Container(
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: colors.card,
                 borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: AppPalette.slate200),
+                border: Border.all(color: colors.border),
               ),
               child: friends.isEmpty
                   ? Padding(
@@ -976,13 +1265,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             ? 'No friends matching "$_searchQuery"'
                             : 'Invite friends to a group to track balances together.',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 12, color: AppPalette.slate400),
+                        style: TextStyle(fontSize: 12, color: colors.textMuted),
                       ),
                     )
                   : Column(
                       children: [
                         for (var i = 0; i < friends.length; i++) ...[
-                          if (i > 0) const Divider(height: 1, color: AppPalette.slate100),
+                          if (i > 0) Divider(height: 1, color: colors.divider),
                           _buildFriendRow(friends[i], groups, summary, user),
                         ],
                       ],
@@ -1003,27 +1292,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final bal = friend.netCents;
     final isSettled = bal == 0;
     final owesYou = bal > 0;
+    final colors = AppColors.of(context);
 
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Row(
         children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: avatarColorFor(friend.userId),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              initialsOf(friend.name),
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
-                fontSize: 13,
-              ),
-            ),
+          UserAvatar(
+            userId: friend.userId,
+            name: friend.name,
+            avatarBytes: friend.avatarBytes,
+            size: 44,
+            radius: 14,
+            fontSize: 13,
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -1034,10 +1315,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   friend.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
-                    color: AppPalette.slate900,
+                    color: colors.textPrimary,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -1051,7 +1332,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: isSettled
-                        ? AppPalette.slate400
+                        ? colors.textMuted
                         : (owesYou ? AppPalette.emerald600 : AppPalette.amber600),
                   ),
                 ),
@@ -1062,15 +1343,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
-                color: AppPalette.slate100,
+                color: colors.pillBg,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: const Text(
+              child: Text(
                 'Even',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: AppPalette.slate500,
+                  color: colors.textSecondary,
                 ),
               ),
             )
@@ -1080,8 +1361,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 TextButton(
                   onPressed: () => _showToast('Reminder noted for ${friend.name}'),
                   style: TextButton.styleFrom(
-                    backgroundColor: AppPalette.slate100,
-                    foregroundColor: AppPalette.slate600,
+                    backgroundColor: colors.pillBg,
+                    foregroundColor: colors.textSecondary,
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     minimumSize: Size.zero,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -1099,8 +1380,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     suggestedCents: bal.abs(),
                   ),
                   style: TextButton.styleFrom(
-                    backgroundColor: AppPalette.emerald50,
-                    foregroundColor: AppPalette.emerald700,
+                    backgroundColor: colors.emeraldBg,
+                    foregroundColor: colors.emeraldText,
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     minimumSize: Size.zero,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -1133,8 +1414,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  // ---- TAB 2: ACTIVITY ----
+  // ---- TAB 2: ACTIVITY (GROUPED) ----
   Widget _buildActivityTab(AsyncValue<OverallSummary?> summaryAsync) {
+    final colors = AppColors.of(context);
     return SafeArea(
       bottom: false,
       child: RefreshIndicator(
@@ -1142,18 +1424,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
           children: [
-            const Text(
+            Text(
               'Activity Feed',
               style: TextStyle(
                 fontSize: 20,
                 fontWeight: FontWeight.w800,
-                color: AppPalette.slate900,
+                color: colors.textPrimary,
               ),
             ),
             const SizedBox(height: 2),
-            const Text(
-              'Complete history of shared bills & settlements',
-              style: TextStyle(fontSize: 12, color: AppPalette.slate500),
+            Text(
+              'Grouped by trip & group history',
+              style: TextStyle(fontSize: 12, color: colors.textMuted),
             ),
             const SizedBox(height: 14),
             Row(
@@ -1188,7 +1470,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   if (_activityFilter == 'borrowed') return item.impactType == 'borrowed';
                   return true;
                 }).toList();
-                return _buildActivityListCard(filtered);
+
+                if (filtered.isEmpty) {
+                  return _buildActivityListCard(const []);
+                }
+
+                // Group items by groupId preserving latest-activity group order
+                final grouped = <String, List<ActivityItem>>{};
+                for (final item in filtered) {
+                  grouped.putIfAbsent(item.groupId, () => []).add(item);
+                }
+
+                return Column(
+                  children: [
+                    for (final entry in grouped.entries) ...[
+                      _buildGroupedActivityCard(entry.key, entry.value, colors),
+                      const SizedBox(height: 14),
+                    ],
+                  ],
+                );
               },
             ),
           ],
@@ -1197,110 +1497,213 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  Widget _buildActivityListCard(List<ActivityItem> items) {
-    if (items.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(28),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: AppPalette.slate200),
-        ),
-        child: const Text(
-          'No matching activity yet.',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 13, color: AppPalette.slate400),
-        ),
-      );
-    }
+  Widget _buildGroupedActivityCard(
+    String groupId,
+    List<ActivityItem> items,
+    AppColors colors,
+  ) {
+    final groupName = items.first.groupName;
+    final emoji = groupEmojiFor(groupName, groupId);
+    final collapsed = _collapsedActivityGroups.contains(groupId);
 
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: colors.card,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: AppPalette.slate200),
+        border: Border.all(color: colors.border),
       ),
       child: Column(
         children: [
-          for (var i = 0; i < items.length; i++) ...[
-            if (i > 0) const Divider(height: 1, color: AppPalette.slate100),
-            InkWell(
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => GroupDetailScreen(groupId: items[i].groupId)),
-                );
-              },
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Row(
-                  children: [
-                    Builder(builder: (_) {
-                      final cat = categoryVisualFor(items[i].category);
-                      return Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: cat.bg,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: cat.border),
-                        ),
-                        child: Icon(cat.icon, size: 20, color: cat.fg),
-                      );
-                    }),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            items[i].title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: AppPalette.slate900,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${items[i].subtitle} ${formatCents(items[i].amountCents, currency: items[i].currency)} • ${formatRelativeDate(items[i].createdAt)}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12, color: AppPalette.slate500),
-                          ),
-                          const SizedBox(height: 4),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: AppPalette.slate100,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              '${groupEmojiFor(items[i].groupName, items[i].groupId)} ${items[i].groupName}',
-                              style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w600,
-                                color: AppPalette.slate600,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+          InkWell(
+            onTap: () {
+              setState(() {
+                if (collapsed) {
+                  _collapsedActivityGroups.remove(groupId);
+                } else {
+                  _collapsedActivityGroups.add(groupId);
+                }
+              });
+            },
+            borderRadius: BorderRadius.circular(24),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: colors.pillBg,
+                      borderRadius: BorderRadius.circular(11),
                     ),
-                    const SizedBox(width: 8),
-                    _buildActivityImpact(items[i]),
-                  ],
-                ),
+                    alignment: Alignment.center,
+                    child: Text(emoji, style: const TextStyle(fontSize: 18)),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          groupName,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          '${items.length} ${items.length == 1 ? 'activity' : 'activities'}',
+                          style: TextStyle(fontSize: 11, color: colors.textMuted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => GroupDetailScreen(groupId: groupId)),
+                      );
+                    },
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      foregroundColor: AppPalette.emerald600,
+                    ),
+                    child: const Text('Open', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                  Icon(
+                    collapsed ? Icons.expand_more_rounded : Icons.expand_less_rounded,
+                    color: colors.textMuted,
+                  ),
+                ],
               ),
             ),
+          ),
+          if (!collapsed) ...[
+            Divider(height: 1, color: colors.divider),
+            for (var i = 0; i < items.length; i++) ...[
+              if (i > 0) Divider(height: 1, color: colors.divider),
+              _buildActivityItemTile(items[i], colors, showGroupBadge: false),
+            ],
           ],
         ],
       ),
     );
   }
 
-  Widget _buildActivityImpact(ActivityItem item) {
+  Widget _buildActivityListCard(List<ActivityItem> items) {
+    final colors = AppColors.of(context);
+    if (items.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(28),
+        decoration: BoxDecoration(
+          color: colors.card,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: colors.border),
+        ),
+        child: Text(
+          'No matching activity yet.',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 13, color: colors.textMuted),
+        ),
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: colors.card,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: colors.border),
+      ),
+      child: Column(
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) Divider(height: 1, color: colors.divider),
+            _buildActivityItemTile(items[i], colors, showGroupBadge: true),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActivityItemTile(
+    ActivityItem item,
+    AppColors colors, {
+    required bool showGroupBadge,
+  }) {
+    final cat = categoryVisualFor(item.category);
+    return InkWell(
+      onTap: () {
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => GroupDetailScreen(groupId: item.groupId)),
+        );
+      },
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: cat.bg,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: cat.border),
+              ),
+              child: Icon(cat.icon, size: 20, color: cat.fg),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${item.subtitle} ${formatCents(item.amountCents, currency: item.currency)} • ${formatRelativeDate(item.createdAt)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: colors.textMuted),
+                  ),
+                  if (showGroupBadge) ...[
+                    const SizedBox(height: 4),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: colors.pillBg,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '${groupEmojiFor(item.groupName, item.groupId)} ${item.groupName}',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            _buildActivityImpact(item, colors),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActivityImpact(ActivityItem item, AppColors colors) {
     switch (item.impactType) {
       case 'lent':
         return Column(
@@ -1333,19 +1736,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           children: [
             Text(
               item.impactType == 'settled_paid' ? 'You paid' : 'You received',
-              style: const TextStyle(fontSize: 11, color: AppPalette.slate400),
+              style: TextStyle(fontSize: 11, color: colors.textMuted),
             ),
             Text(
               formatCents(item.impactCents, currency: item.currency),
-              style: const TextStyle(
-                  fontSize: 14, fontWeight: FontWeight.w700, color: AppPalette.slate800),
+              style: TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w700, color: colors.textPrimary),
             ),
           ],
         );
       default:
-        return const Text(
+        return Text(
           'not involved',
-          style: TextStyle(fontSize: 11, color: AppPalette.slate400),
+          style: TextStyle(fontSize: 11, color: colors.textMuted),
         );
     }
   }
@@ -1355,213 +1758,314 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     AppUser? user,
     OverallSummary? summary,
   ) {
+    final colors = AppColors.of(context);
+    final themeMode = ref.watch(themeModeProvider);
+    final spendStats = summary?.groupSpendStats ?? const <GroupSpendStat>[];
+    final primaryCurrency = spendStats.isNotEmpty ? spendStats.first.currency : 'INR';
+
     return SafeArea(
       bottom: false,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
-        children: [
-          const Text(
-            'Account',
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              color: AppPalette.slate900,
+      child: RefreshIndicator(
+        onRefresh: _refreshAll,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
+          children: [
+            Text(
+              'Account',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: colors.textPrimary,
+              ),
             ),
-          ),
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: AppPalette.slate200),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 56,
-                  height: 56,
-                  decoration: BoxDecoration(
-                    color: AppPalette.slate900,
-                    borderRadius: BorderRadius.circular(18),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: colors.card,
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: colors.border),
+              ),
+              child: Row(
+                children: [
+                  UserAvatar(
+                    userId: user?.id ?? 'u',
+                    name: user?.name ?? 'XP',
+                    avatarBytes: user?.avatarBytes,
+                    size: 58,
+                    radius: 18,
+                    fontSize: 18,
                   ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    initialsOf(user?.name ?? 'SB'),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 18,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        user?.name ?? '',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: AppPalette.slate900,
-                        ),
-                      ),
-                      Text(
-                        user?.email ?? '',
-                        style: const TextStyle(fontSize: 12, color: AppPalette.slate500),
-                      ),
-                      const SizedBox(height: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: AppPalette.emerald50,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: const Text(
-                          'XpenseSplit Cloud',
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          user?.name ?? '',
                           style: TextStyle(
-                            fontSize: 10,
+                            fontSize: 16,
                             fontWeight: FontWeight.w700,
-                            color: AppPalette.emerald700,
+                            color: colors.textPrimary,
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: AppPalette.slate200),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'TOTAL OWED TO YOU',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: AppPalette.slate400,
+                        Text(
+                          user?.email ?? '',
+                          style: TextStyle(fontSize: 12, color: colors.textMuted),
                         ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        formatCents(summary?.totalOwedToYouCents ?? 0),
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          color: AppPalette.emerald600,
+                        const SizedBox(height: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: colors.emeraldBg,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            'XpenseSplit Cloud',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: colors.emeraldText,
+                            ),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
+                  if (user != null)
+                    IconButton(
+                      onPressed: () => _openEditProfileSheet(user),
+                      tooltip: 'Edit Profile',
+                      icon: Icon(Icons.edit_rounded, size: 20, color: colors.textSecondary),
+                    ),
+                ],
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: AppPalette.slate200),
+            ),
+            const SizedBox(height: 14),
+
+            // Individual Spend Summary (replaces Owed/Owe cards)
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: colors.card,
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: colors.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'TOTAL EXPENSES YOU SPENT ON',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.7,
+                      color: colors.textMuted,
+                    ),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'TOTAL YOU OWE',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: AppPalette.slate400,
-                        ),
+                  const SizedBox(height: 4),
+                  Text(
+                    formatCents(summary?.totalMySpentCents ?? 0, currency: primaryCurrency),
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Your individual share across ${spendStats.length} ${spendStats.length == 1 ? 'group' : 'groups'} • Paid upfront: ${formatCents(summary?.totalMyPaidCents ?? 0, currency: primaryCurrency)}',
+                    style: TextStyle(fontSize: 12, color: colors.textMuted),
+                  ),
+                  if (spendStats.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Divider(height: 1, color: colors.divider),
+                    const SizedBox(height: 12),
+                    Text(
+                      'PER-HEAD COST BY TRIP / GROUP',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.7,
+                        color: colors.textMuted,
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        formatCents(summary?.totalYouOweCents ?? 0),
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          color: AppPalette.amber600,
-                        ),
+                    ),
+                    const SizedBox(height: 10),
+                    for (var i = 0; i < spendStats.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 10),
+                      Builder(builder: (_) {
+                        final st = spendStats[i];
+                        return Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: colors.cardAlt,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: colors.border),
+                          ),
+                          child: Row(
+                            children: [
+                              Text(groupEmojiFor(st.groupName, st.groupId),
+                                  style: const TextStyle(fontSize: 18)),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      st.groupName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: colors.textPrimary,
+                                      ),
+                                    ),
+                                    Text(
+                                      'Trip total ${formatCents(st.totalGroupSpendCents, currency: st.currency)} • Avg ${formatCents(st.avgPerHeadCents, currency: st.currency)}/head (${st.memberCount})',
+                                      style: TextStyle(fontSize: 11, color: colors.textMuted),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text(
+                                    'Your share',
+                                    style: TextStyle(fontSize: 10, color: colors.textMuted),
+                                  ),
+                                  Text(
+                                    formatCents(st.myShareCents, currency: st.currency),
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppPalette.emerald600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // Appearance (Light / Dark / System)
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: colors.card,
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: colors.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'APPEARANCE',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.7,
+                      color: colors.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  SegmentedButton<ThemeMode>(
+                    segments: const [
+                      ButtonSegment(
+                        value: ThemeMode.system,
+                        label: Text('System', style: TextStyle(fontSize: 12)),
+                        icon: Icon(Icons.brightness_auto_rounded, size: 16),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.light,
+                        label: Text('Light', style: TextStyle(fontSize: 12)),
+                        icon: Icon(Icons.light_mode_rounded, size: 16),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.dark,
+                        label: Text('Dark', style: TextStyle(fontSize: 12)),
+                        icon: Icon(Icons.dark_mode_rounded, size: 16),
                       ),
                     ],
+                    selected: {themeMode},
+                    onSelectionChanged: (sel) {
+                      if (sel.isNotEmpty) {
+                        ref.read(themeModeProvider.notifier).setMode(sel.first);
+                      }
+                    },
                   ),
-                ),
+                ],
               ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: AppPalette.slate200),
             ),
-            child: Column(
-              children: [
-                ListTile(
-                  onTap: () => ref.read(authProvider.notifier).logout(),
-                  leading: Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: AppPalette.slate100,
-                      borderRadius: BorderRadius.circular(12),
+            const SizedBox(height: 14),
+
+            Container(
+              decoration: BoxDecoration(
+                color: colors.card,
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: colors.border),
+              ),
+              child: Column(
+                children: [
+                  ListTile(
+                    onTap: () => ref.read(authProvider.notifier).logout(),
+                    leading: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: colors.pillBg,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(Icons.logout_rounded, size: 20, color: colors.textSecondary),
                     ),
-                    child: const Icon(Icons.logout_rounded, size: 20, color: AppPalette.slate600),
-                  ),
-                  title: const Text(
-                    'Log Out',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: AppPalette.slate800,
-                    ),
-                  ),
-                ),
-                const Divider(height: 1, color: AppPalette.slate100),
-                ListTile(
-                  onTap: _confirmDeleteAccount,
-                  leading: Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFF1F2),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(Icons.delete_forever_rounded, size: 20, color: Color(0xFFE11D48)),
-                  ),
-                  title: const Text(
-                    'Delete Account',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFFE11D48),
+                    title: Text(
+                      'Log Out',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: colors.textPrimary,
+                      ),
                     ),
                   ),
-                  subtitle: const Text(
-                    'Remove your profile and login access',
-                    style: TextStyle(fontSize: 11, color: AppPalette.slate400),
+                  Divider(height: 1, color: colors.divider),
+                  ListTile(
+                    onTap: _confirmDeleteAccount,
+                    leading: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: colors.dangerBg,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(Icons.delete_forever_rounded, size: 20, color: colors.dangerText),
+                    ),
+                    title: Text(
+                      'Delete Account',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: colors.dangerText,
+                      ),
+                    ),
+                    subtitle: Text(
+                      'Remove your profile and login access',
+                      style: TextStyle(fontSize: 11, color: colors.textMuted),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1580,16 +2084,17 @@ class _FilterPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
-          color: active ? AppPalette.slate900 : Colors.white,
+          color: active ? AppPalette.emerald600 : colors.card,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: active ? AppPalette.slate900 : AppPalette.slate200,
+            color: active ? AppPalette.emerald600 : colors.border,
           ),
         ),
         child: Text(
@@ -1597,7 +2102,7 @@ class _FilterPill extends StatelessWidget {
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w700,
-            color: active ? Colors.white : AppPalette.slate600,
+            color: active ? Colors.white : colors.textSecondary,
           ),
         ),
       ),
@@ -1618,10 +2123,11 @@ class _BottomNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     return Container(
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: AppPalette.slate200)),
+      decoration: BoxDecoration(
+        color: colors.card,
+        border: Border(top: BorderSide(color: colors.border)),
       ),
       child: SafeArea(
         top: false,
@@ -1657,7 +2163,7 @@ class _BottomNavBar extends StatelessWidget {
                         end: Alignment.topRight,
                       ),
                       borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: AppPalette.slate50, width: 4),
+                      border: Border.all(color: colors.bg, width: 4),
                       boxShadow: [
                         BoxShadow(
                           color: AppPalette.emerald600.withOpacity(0.35),
@@ -1705,7 +2211,8 @@ class _NavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = active ? AppPalette.emerald600 : AppPalette.slate400;
+    final colors = AppColors.of(context);
+    final color = active ? AppPalette.emerald600 : colors.textMuted;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),

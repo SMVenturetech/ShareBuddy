@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS users (
   name TEXT NOT NULL,
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
+  avatar_data TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -15,6 +16,9 @@ CREATE TABLE IF NOT EXISTS groups (
   currency TEXT NOT NULL DEFAULT 'INR',
   invite_code TEXT NOT NULL UNIQUE,
   created_by TEXT NOT NULL REFERENCES users(id),
+  status TEXT NOT NULL DEFAULT 'active',
+  completed_at TEXT,
+  completed_by TEXT,
   created_at TEXT NOT NULL
 );
 

@@ -6,6 +6,17 @@
   <title>XpenseSplit — Web App</title>
   <style>
     :root {
+      --bg-outer: #e2e8f0;
+      --bg-shell: #f8fafc;
+      --bg-card: #ffffff;
+      --bg-subtle: #f1f5f9;
+      --border-card: #e2e8f0;
+      --border-row: #f1f5f9;
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #94a3b8;
+      --nav-bg: rgba(255, 255, 255, 0.96);
+      --pill-bg: rgba(226, 232, 240, 0.75);
       --slate-50: #f8fafc;
       --slate-100: #f1f5f9;
       --slate-200: #e2e8f0;
@@ -31,17 +42,50 @@
       --rose-700: #be123c;
     }
 
+    body.dark {
+      --bg-outer: #020617;
+      --bg-shell: #0b1220;
+      --bg-card: #111c30;
+      --bg-subtle: #18253d;
+      --border-card: #24324c;
+      --border-row: #1d2b44;
+      --text-primary: #f1f5f9;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --nav-bg: rgba(17, 28, 48, 0.96);
+      --pill-bg: #18253d;
+      --slate-50: #0f172a;
+      --slate-100: #18253d;
+      --slate-200: #24324c;
+      --slate-400: #94a3b8;
+      --slate-500: #cbd5e1;
+      --slate-600: #e2e8f0;
+      --slate-800: #f1f5f9;
+      --slate-900: #ffffff;
+      --emerald-50: rgba(16, 185, 129, 0.16);
+      --emerald-100: rgba(16, 185, 129, 0.24);
+      --emerald-200: rgba(16, 185, 129, 0.35);
+      --emerald-700: #34d399;
+      --amber-50: rgba(245, 158, 11, 0.15);
+      --amber-100: rgba(245, 158, 11, 0.24);
+      --amber-200: rgba(245, 158, 11, 0.35);
+      --amber-700: #fbbf24;
+      --rose-50: rgba(244, 63, 94, 0.16);
+      --rose-200: rgba(244, 63, 94, 0.35);
+      --rose-700: #fb7185;
+    }
+
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
 
     body {
       margin: 0;
       min-height: 100vh;
-      background: #e2e8f0;
+      background: var(--bg-outer);
       display: flex;
       align-items: center;
       justify-content: center;
       padding: 16px;
-      color: var(--slate-900);
+      color: var(--text-primary);
     }
 
     .phone-shell {
@@ -49,9 +93,9 @@
       max-width: 430px;
       height: 844px;
       max-height: calc(100vh - 32px);
-      background: var(--slate-50);
+      background: var(--bg-shell);
       border-radius: 40px;
-      border: 1px solid rgba(226, 232, 240, 0.9);
+      border: 1px solid var(--border-card);
       box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.28);
       display: flex;
       flex-direction: column;
@@ -64,10 +108,11 @@
 
     .toast {
       position: absolute; top: 18px; left: 50%; transform: translateX(-50%);
-      width: 90%; max-width: 360px; background: var(--slate-900); color: white;
+      width: 90%; max-width: 360px; background: #0f172a; color: white;
       padding: 12px 16px; border-radius: 16px; font-size: 13px; font-weight: 500;
       display: flex; align-items: center; gap: 10px; z-index: 60;
-      box-shadow: 0 12px 24px rgba(15, 23, 42, 0.25);
+      box-shadow: 0 12px 24px rgba(15, 23, 42, 0.35);
+      border: 1px solid rgba(148, 163, 184, 0.25);
     }
 
     .pad-page { padding: 22px 20px 0; }
@@ -79,39 +124,40 @@
     .avatar-sq {
       width: 42px; height: 42px; border-radius: 14px;
       display: flex; align-items: center; justify-content: center;
-      font-weight: 700; font-size: 13px; color: white; flex-shrink: 0;
+      font-weight: 700; font-size: 13px; color: white; flex-shrink: 0; overflow: hidden;
     }
+    .avatar-sq img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
     .card {
-      background: white; border: 1px solid var(--slate-200);
+      background: var(--bg-card); border: 1px solid var(--border-card);
       border-radius: 24px; padding: 20px;
     }
 
     .list-card {
-      background: white; border: 1px solid var(--slate-200);
+      background: var(--bg-card); border: 1px solid var(--border-card);
       border-radius: 24px; overflow: hidden;
     }
     .list-row {
       padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      border-top: 1px solid var(--slate-100); cursor: pointer;
+      border-top: 1px solid var(--border-row); cursor: pointer;
     }
     .list-row:first-child { border-top: none; }
-    .list-row:hover { background: var(--slate-50); }
+    .list-row:hover { background: var(--bg-subtle); }
 
     .pill-tabs {
-      background: rgba(226, 232, 240, 0.75); padding: 4px; border-radius: 14px;
+      background: var(--pill-bg); padding: 4px; border-radius: 14px;
       display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
     }
     .pill-tabs.three { grid-template-columns: repeat(3, 1fr); }
     .pill-tab {
       border: none; background: transparent; padding: 9px; border-radius: 10px;
-      font-size: 12px; font-weight: 700; color: var(--slate-600); cursor: pointer;
+      font-size: 12px; font-weight: 700; color: var(--text-secondary); cursor: pointer;
     }
-    .pill-tab.active { background: white; color: var(--slate-900); box-shadow: 0 1px 3px rgba(0,0,0,0.06); }
+    .pill-tab.active { background: var(--bg-card); color: var(--text-primary); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
 
     .field-input, .field-select {
       width: 100%; padding: 11px 13px; border-radius: 14px;
-      border: 1px solid var(--slate-200); background: var(--slate-50);
+      border: 1px solid var(--border-card); background: var(--bg-subtle); color: var(--text-primary);
       font-size: 13px; font-weight: 600; outline: none;
     }
 
@@ -120,12 +166,12 @@
       background: var(--emerald-600); color: white; font-size: 14px; font-weight: 700; cursor: pointer;
     }
     .btn-dark {
-      background: var(--slate-900); color: white; border: none;
+      background: #0f172a; color: white; border: 1px solid rgba(255,255,255,0.12);
       border-radius: 12px; padding: 9px 14px; font-size: 12px; font-weight: 700; cursor: pointer;
     }
     .btn-outline {
-      width: 100%; padding: 12px; border: 1px solid var(--slate-200); border-radius: 16px;
-      background: white; color: var(--slate-600); font-size: 12px; font-weight: 700; cursor: pointer;
+      width: 100%; padding: 12px; border: 1px solid var(--border-card); border-radius: 16px;
+      background: var(--bg-card); color: var(--text-secondary); font-size: 12px; font-weight: 700; cursor: pointer;
     }
 
     .error-box {
@@ -136,27 +182,27 @@
 
     .h-scroll { display: flex; gap: 12px; overflow-x: auto; padding: 2px 20px 6px; margin: 0 -20px; }
     .group-card {
-      width: 186px; flex-shrink: 0; background: white; border: 1px solid var(--slate-200);
-      border-radius: 24px; padding: 16px; text-align: left; cursor: pointer;
+      width: 186px; flex-shrink: 0; background: var(--bg-card); border: 1px solid var(--border-card);
+      border-radius: 24px; padding: 16px; text-align: left; cursor: pointer; color: var(--text-primary);
       display: flex; flex-direction: column; justify-content: space-between; gap: 14px;
     }
 
     .bottom-nav {
       position: absolute; bottom: 0; left: 0; right: 0;
-      background: rgba(255, 255, 255, 0.96); border-top: 1px solid var(--slate-200);
+      background: var(--nav-bg); border-top: 1px solid var(--border-card);
       height: 76px; padding: 6px 12px 12px;
       display: flex; align-items: center; justify-content: space-around; z-index: 20;
     }
     .nav-btn {
       border: none; background: transparent; cursor: pointer;
       display: flex; flex-direction: column; align-items: center; gap: 3px;
-      color: var(--slate-400); font-size: 11px; font-weight: 600; padding: 4px 10px;
+      color: var(--text-muted); font-size: 11px; font-weight: 600; padding: 4px 10px;
     }
     .nav-btn.active { color: var(--emerald-600); }
     .plus-fab {
       transform: translateY(-16px); width: 56px; height: 56px; border-radius: 18px;
       background: linear-gradient(135deg, var(--emerald-600), var(--teal-500));
-      color: white; border: 4px solid var(--slate-50);
+      color: white; border: 4px solid var(--bg-shell);
       font-size: 28px; font-weight: 700; cursor: pointer;
       box-shadow: 0 10px 22px rgba(5, 150, 105, 0.35);
     }
@@ -166,19 +212,19 @@
       display: flex; align-items: flex-end; z-index: 40;
     }
     .sheet {
-      width: 100%; max-height: 92%; background: white;
+      width: 100%; max-height: 92%; background: var(--bg-card); color: var(--text-primary);
       border-top-left-radius: 30px; border-top-right-radius: 30px;
       display: flex; flex-direction: column; overflow: hidden;
     }
     .sheet-head {
-      padding: 14px 18px; border-bottom: 1px solid var(--slate-100);
+      padding: 14px 18px; border-bottom: 1px solid var(--border-row);
       display: flex; align-items: center; justify-content: space-between;
     }
     .sheet-body { padding: 18px; overflow-y: auto; }
     .pos { color: var(--emerald-600); }
     .neg { color: var(--amber-600); }
-    .muted { color: var(--slate-400); }
-    .chip-sm { border: none; border-radius: 10px; padding: 6px 10px; font-size: 11px; font-weight: 700; cursor: pointer; }
+    .muted { color: var(--text-muted); }
+    .chip-sm { border: none; border-radius: 10px; padding: 6px 10px; font-size: 11px; font-weight: 700; cursor: pointer; background: var(--bg-subtle); color: var(--text-primary); }
   </style>
 </head>
 <body>
@@ -187,6 +233,7 @@
   <script>
     const TOKEN_KEY = 'xpensesplit_web_token';
     const USER_KEY = 'xpensesplit_web_user';
+    const THEME_KEY = 'xpensesplit_web_theme';
     const WORKER_URL = 'https://sharebuddy-api.sanumpzha.workers.dev';
 
     const CURRENCY_SYMBOLS = { INR: '₹', USD: '$', EUR: '€', GBP: '£', AED: 'AED ' };
@@ -232,12 +279,23 @@
       return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
     }
 
+    function renderAvatar(user, bg = '#0f172a', size = 42) {
+      const style = `background:${bg}; width:${size}px; height:${size}px; font-size:${Math.max(10, Math.round(size * 0.32))}px;`;
+      if (user && user.avatarData) {
+        return `<div class="avatar-sq" style="${style}"><img src="${esc(user.avatarData)}" alt="${esc(user.name || '')}" /></div>`;
+      }
+      return `<div class="avatar-sq" style="${style}">${esc(initials(user ? user.name : 'U'))}</div>`;
+    }
+
     let state = {
       token: localStorage.getItem(TOKEN_KEY) || '',
       user: (() => { try { return JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch { return null; } })(),
+      theme: localStorage.getItem(THEME_KEY) || 'system',
       authMode: 'login',
       authError: '',
       tab: 'home',
+      activityFilter: 'all',
+      expandedActivityGroups: {},
       groups: [],
       summary: null,
       activeGroupId: null,
@@ -246,6 +304,26 @@
       modal: null,
       toast: null
     };
+
+    function applyTheme() {
+      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const isDark = state.theme === 'dark' || (state.theme === 'system' && prefersDark);
+      document.body.classList.toggle('dark', isDark);
+    }
+
+    window.setTheme = (mode) => {
+      state.theme = mode;
+      localStorage.setItem(THEME_KEY, mode);
+      applyTheme();
+      render();
+    };
+
+    if (window.matchMedia) {
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+        if (state.theme === 'system') applyTheme();
+      });
+    }
+    applyTheme();
 
     function showToast(msg) {
       state.toast = msg;
@@ -262,13 +340,14 @@
       return data;
     }
 
-    async function loadDashboard() {
+    async function loadDashboard(showSyncToast = false) {
       if (!state.token) return;
       try {
         const [gRes, sRes] = await Promise.all([api('/api/groups'), api('/api/summary')]);
         state.groups = gRes.groups || [];
         state.summary = sRes;
         render();
+        if (showSyncToast) showToast('All balances are synced with cloud.');
       } catch (e) {
         showToast(e.message);
       }
@@ -316,26 +395,32 @@
     }
 
     function renderHome() {
-      const s = state.summary || { netCents: 0, totalOwedToYouCents: 0, totalYouOweCents: 0, recentActivity: [], friendBalances: [] };
+      const s = state.summary || {
+        netCents: 0, totalOwedToYouCents: 0, totalYouOweCents: 0,
+        totalMySpentCents: 0, totalMyPaidCents: 0, groupSpendStats: [],
+        recentActivity: [], friendBalances: []
+      };
       const cur = (state.groups[0] && state.groups[0].currency) || 'INR';
 
       if (state.tab === 'home') {
         const pos = s.netCents >= 0;
+        const activeGroups = state.groups.filter(g => g.status !== 'completed');
+        const completedGroups = state.groups.filter(g => g.status === 'completed');
         return `
           <div class="pad-page stack-6">
             <div class="row-between">
               <div class="row-start">
-                <div class="avatar-sq" style="background:var(--slate-900);">${esc(initials(state.user.name))}</div>
+                ${renderAvatar(state.user, '#0f172a', 42)}
                 <div>
-                  <div style="font-size:12px; color:var(--slate-500);">Welcome back,</div>
+                  <div style="font-size:12px; color:var(--text-muted);">Welcome back,</div>
                   <div style="font-size:17px; font-weight:700;">${esc(state.user.name)}</div>
                 </div>
               </div>
-              <button class="chip-sm" style="background:white; border:1px solid var(--slate-200);" onclick="loadDashboard()">↻</button>
+              <button class="chip-sm" style="background:var(--bg-card); border:1px solid var(--border-card);" onclick="loadDashboard(true)">↻ Sync</button>
             </div>
 
             <div class="card">
-              <div style="font-size:11px; font-weight:700; letter-spacing:0.08em; color:var(--slate-400);">TOTAL NET BALANCE</div>
+              <div style="font-size:11px; font-weight:700; letter-spacing:0.08em; color:var(--text-muted);">TOTAL NET BALANCE</div>
               <div style="font-size:28px; font-weight:800; margin-top:4px;" class="${s.netCents === 0 ? '' : (pos ? 'pos' : 'neg')}">
                 ${s.netCents === 0 ? fmtCents(0, cur) : fmtCents(s.netCents, cur, true)}
               </div>
@@ -353,23 +438,23 @@
 
             <div>
               <div class="row-between" style="margin-bottom:10px;">
-                <strong style="font-size:16px;">Your Groups (${state.groups.length})</strong>
+                <strong style="font-size:16px;">Active Groups (${activeGroups.length})</strong>
                 <div style="display:flex; gap:6px;">
-                  <button class="chip-sm" style="background:white; border:1px solid var(--slate-200);" onclick="state.modal={type:'joinGroup'}; render();">Join</button>
+                  <button class="chip-sm" style="background:var(--bg-card); border:1px solid var(--border-card);" onclick="state.modal={type:'joinGroup'}; render();">Join</button>
                   <button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);" onclick="state.modal={type:'createGroup'}; render();">+ New</button>
                 </div>
               </div>
-              ${state.groups.length === 0 ? `
+              ${activeGroups.length === 0 ? `
                 <div class="card" style="text-align:center;">
-                  <div style="font-weight:700;">No groups yet</div>
-                  <div style="font-size:12px; color:var(--slate-500); margin-top:4px;">Create a group or join using a 6-character invite code.</div>
+                  <div style="font-weight:700;">${completedGroups.length ? 'No active groups' : 'No groups yet'}</div>
+                  <div style="font-size:12px; color:var(--text-secondary); margin-top:4px;">Create a group or join using a 6-character invite code.</div>
                 </div>
               ` : `
                 <div class="h-scroll">
-                  ${state.groups.map(g => `
+                  ${activeGroups.map(g => `
                     <button class="group-card" onclick="openGroup('${esc(g.id)}')">
                       <div style="font-size:14px; font-weight:700;">${esc(g.name)}</div>
-                      <div style="font-size:11px; color:var(--slate-400);">${g.memberCount} members • Code: ${esc(g.inviteCode)}</div>
+                      <div style="font-size:11px; color:var(--text-muted);">${g.memberCount} members • Code: ${esc(g.inviteCode)}</div>
                       <div class="${g.myNetCents > 0 ? 'pos' : (g.myNetCents < 0 ? 'neg' : 'muted')}" style="font-size:13px; font-weight:700;">
                         ${g.myNetCents === 0 ? 'Settled up' : fmtCents(g.myNetCents, g.currency, true)}
                       </div>
@@ -379,14 +464,34 @@
               `}
             </div>
 
+            ${completedGroups.length > 0 ? `
+              <div>
+                <div class="row-between" style="margin-bottom:10px;">
+                  <strong style="font-size:15px;">Completed Trips (${completedGroups.length})</strong>
+                  <span style="font-size:11px; font-weight:700; color:var(--text-muted);">Read-only archive</span>
+                </div>
+                <div class="list-card">
+                  ${completedGroups.map(g => `
+                    <div class="list-row" onclick="openGroup('${esc(g.id)}')">
+                      <div>
+                        <div style="font-size:14px; font-weight:700;">✓ ${esc(g.name)}</div>
+                        <div style="font-size:11px; color:var(--text-muted);">${g.memberCount} members • Total ${fmtCents(g.totalGroupSpendCents || 0, g.currency)}</div>
+                      </div>
+                      <span class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);">Completed</span>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+
             <div>
               <strong style="font-size:16px; display:block; margin-bottom:10px;">Recent Activity</strong>
               <div class="list-card">
-                ${s.recentActivity.length === 0 ? `<div style="padding:20px; text-align:center; font-size:12px; color:var(--slate-400);">No expenses yet.</div>` : s.recentActivity.slice(0, 8).map(a => `
+                ${s.recentActivity.length === 0 ? `<div style="padding:20px; text-align:center; font-size:12px; color:var(--text-muted);">No expenses yet.</div>` : s.recentActivity.slice(0, 8).map(a => `
                   <div class="list-row" onclick="openGroup('${esc(a.groupId)}')">
                     <div>
                       <div style="font-size:14px; font-weight:600;">${esc(a.title)}</div>
-                      <div style="font-size:12px; color:var(--slate-500);">${esc(a.subtitle)} • ${esc(a.groupName)}</div>
+                      <div style="font-size:12px; color:var(--text-secondary);">${esc(a.subtitle)} • ${esc(a.groupName)}</div>
                     </div>
                     <strong style="font-size:13px;">${fmtCents(a.amountCents, a.currency)}</strong>
                   </div>
@@ -403,10 +508,10 @@
           <div class="pad-page stack-4">
             <div style="font-size:20px; font-weight:800;">Friends & Balances</div>
             <div class="list-card">
-              ${friends.length === 0 ? `<div style="padding:24px; text-align:center; font-size:12px; color:var(--slate-400);">Invite friends to a group to track balances together.</div>` : friends.map(f => `
+              ${friends.length === 0 ? `<div style="padding:24px; text-align:center; font-size:12px; color:var(--text-muted);">Invite friends to a group to track balances together.</div>` : friends.map(f => `
                 <div class="list-row">
                   <div class="row-start">
-                    <div class="avatar-sq" style="background:var(--emerald-600);">${esc(initials(f.name))}</div>
+                    ${renderAvatar(f, '#059669', 42)}
                     <div>
                       <div style="font-size:14px; font-weight:700;">${esc(f.name)}</div>
                       <div style="font-size:12px; font-weight:600;" class="${f.netCents > 0 ? 'pos' : (f.netCents < 0 ? 'neg' : 'muted')}">
@@ -422,36 +527,130 @@
       }
 
       if (state.tab === 'activity') {
+        const filtered = (s.recentActivity || []).filter(a => {
+          if (state.activityFilter === 'lent') return a.direction === 'lent' || (a.subtitle || '').toLowerCase().includes('paid');
+          if (state.activityFilter === 'borrowed') return a.direction === 'borrowed' || (a.subtitle || '').toLowerCase().includes('owe');
+          return true;
+        });
+        const grouped = [];
+        const byGroup = new Map();
+        for (const item of filtered) {
+          const gid = item.groupId || 'other';
+          if (!byGroup.has(gid)) {
+            const grp = state.groups.find(g => g.id === gid);
+            const bucket = { groupId: gid, groupName: item.groupName || (grp && grp.name) || 'Group', status: grp ? grp.status : 'active', items: [] };
+            byGroup.set(gid, bucket);
+            grouped.push(bucket);
+          }
+          byGroup.get(gid).items.push(item);
+        }
         return `
           <div class="pad-page stack-4">
             <div style="font-size:20px; font-weight:800;">Activity Feed</div>
-            <div class="list-card">
-              ${s.recentActivity.length === 0 ? `<div style="padding:24px; text-align:center; font-size:12px; color:var(--slate-400);">No activity yet.</div>` : s.recentActivity.map(a => `
-                <div class="list-row" onclick="openGroup('${esc(a.groupId)}')">
-                  <div>
-                    <div style="font-size:14px; font-weight:600;">${esc(a.title)}</div>
-                    <div style="font-size:12px; color:var(--slate-500);">${esc(a.subtitle)} • ${esc(a.groupName)}</div>
-                  </div>
-                  <strong style="font-size:13px;">${fmtCents(a.amountCents, a.currency)}</strong>
-                </div>
-              `).join('')}
+            <div class="pill-tabs three">
+              <button class="pill-tab ${state.activityFilter==='all'?'active':''}" onclick="state.activityFilter='all'; render();">All Activity</button>
+              <button class="pill-tab ${state.activityFilter==='lent'?'active':''}" onclick="state.activityFilter='lent'; render();">You Lent</button>
+              <button class="pill-tab ${state.activityFilter==='borrowed'?'active':''}" onclick="state.activityFilter='borrowed'; render();">You Borrowed</button>
             </div>
+            ${grouped.length === 0 ? `
+              <div class="card" style="text-align:center; font-size:12px; color:var(--text-muted);">No matching activity yet.</div>
+            ` : grouped.map((sec, idx) => {
+              const expanded = state.expandedActivityGroups[sec.groupId] !== undefined ? state.expandedActivityGroups[sec.groupId] : (idx === 0);
+              return `
+                <div class="list-card">
+                  <div class="list-row" onclick="toggleActivityGroup('${esc(sec.groupId)}', ${expanded})" style="background:var(--bg-subtle);">
+                    <div class="row-start" style="gap:8px;">
+                      <span style="font-size:12px;">${expanded ? '▾' : '▸'}</span>
+                      <div>
+                        <strong style="font-size:14px;">${esc(sec.groupName)}</strong>
+                        <div style="font-size:11px; color:var(--text-muted);">${sec.items.length} ${sec.items.length === 1 ? 'entry' : 'entries'}</div>
+                      </div>
+                    </div>
+                    <div style="display:flex; gap:6px; align-items:center;">
+                      ${sec.status === 'completed' ? `<span class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);">Completed</span>` : ''}
+                      <button class="chip-sm" onclick="event.stopPropagation(); openGroup('${esc(sec.groupId)}')">Open →</button>
+                    </div>
+                  </div>
+                  ${expanded ? sec.items.map(a => `
+                    <div class="list-row" onclick="openGroup('${esc(a.groupId)}')">
+                      <div>
+                        <div style="font-size:14px; font-weight:600;">${esc(a.title)}</div>
+                        <div style="font-size:12px; color:var(--text-secondary);">${esc(a.subtitle)}</div>
+                      </div>
+                      <strong style="font-size:13px;">${fmtCents(a.amountCents, a.currency)}</strong>
+                    </div>
+                  `).join('') : ''}
+                </div>
+              `;
+            }).join('')}
           </div>
         `;
       }
 
+      const stats = s.groupSpendStats || [];
       return `
         <div class="pad-page stack-4">
           <div style="font-size:20px; font-weight:800;">Account</div>
           <div class="card">
-            <div class="row-start">
-              <div class="avatar-sq" style="background:var(--slate-900);">${esc(initials(state.user.name))}</div>
-              <div>
-                <div style="font-size:16px; font-weight:700;">${esc(state.user.name)}</div>
-                <div style="font-size:12px; color:var(--slate-500);">${esc(state.user.email)}</div>
+            <div class="row-between">
+              <div class="row-start">
+                ${renderAvatar(state.user, '#0f172a', 52)}
+                <div>
+                  <div style="font-size:16px; font-weight:700;">${esc(state.user.name)}</div>
+                  <div style="font-size:12px; color:var(--text-secondary);">${esc(state.user.email)}</div>
+                </div>
               </div>
+              <button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);" onclick="openEditProfileModal()">Edit</button>
             </div>
           </div>
+
+          <div class="card stack-4">
+            <div>
+              <div style="font-size:11px; font-weight:700; letter-spacing:0.06em; color:var(--text-muted);">TOTAL EXPENSES YOU SPENT ON</div>
+              <div style="font-size:26px; font-weight:800; margin-top:4px; color:var(--emerald-600);">${fmtCents(s.totalMySpentCents || 0, cur)}</div>
+              <div style="font-size:12px; color:var(--text-secondary); margin-top:2px;">Your cumulative share across all group expenses • Paid upfront: ${fmtCents(s.totalMyPaidCents || 0, cur)}</div>
+            </div>
+          </div>
+
+          <div class="card stack-4">
+            <div style="font-size:14px; font-weight:800;">Per-Head Cost by Trip / Group</div>
+            ${stats.length === 0 ? `
+              <div style="font-size:12px; color:var(--text-muted);">Add expenses to a group to see per-head trip costs.</div>
+            ` : stats.map(st => `
+              <div style="padding:12px; border-radius:16px; background:var(--bg-subtle); border:1px solid var(--border-card);" onclick="openGroup('${esc(st.groupId)}')">
+                <div class="row-between">
+                  <strong style="font-size:13px;">${esc(st.groupName)}</strong>
+                  <span style="font-size:11px; font-weight:700; color:${st.status==='completed'?'var(--emerald-700)':'var(--text-muted)'};">
+                    ${st.status === 'completed' ? 'Completed' : (st.memberCount + ' members')}
+                  </span>
+                </div>
+                <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:8px;">
+                  <div>
+                    <div style="font-size:10px; color:var(--text-muted); font-weight:700;">TRIP TOTAL</div>
+                    <div style="font-size:12px; font-weight:700;">${fmtCents(st.totalGroupSpendCents, st.currency)}</div>
+                  </div>
+                  <div>
+                    <div style="font-size:10px; color:var(--text-muted); font-weight:700;">PER HEAD AVG</div>
+                    <div style="font-size:12px; font-weight:700; color:var(--emerald-600);">${fmtCents(st.avgPerHeadCents, st.currency)}</div>
+                  </div>
+                  <div>
+                    <div style="font-size:10px; color:var(--text-muted); font-weight:700;">YOUR SHARE</div>
+                    <div style="font-size:12px; font-weight:700;">${fmtCents(st.myShareCents, st.currency)}</div>
+                  </div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="card stack-4">
+            <div style="font-size:14px; font-weight:800;">Appearance</div>
+            <div class="pill-tabs three">
+              <button class="pill-tab ${state.theme==='system'?'active':''}" onclick="setTheme('system')">System</button>
+              <button class="pill-tab ${state.theme==='light'?'active':''}" onclick="setTheme('light')">Light</button>
+              <button class="pill-tab ${state.theme==='dark'?'active':''}" onclick="setTheme('dark')">Dark</button>
+            </div>
+          </div>
+
           <button class="btn-outline" onclick="logout()">Log Out</button>
           <button class="btn-outline" style="color:var(--rose-700);" onclick="deleteAccountPrompt()">Delete Account</button>
         </div>
@@ -462,9 +661,22 @@
       const d = state.groupDetail;
       if (!d) return `<div class="pad-page">Loading group...</div>`;
       const cur = d.group.currency;
+      const isCompleted = d.group.status === 'completed';
+      const isCreator = state.user && d.group.createdBy === state.user.id;
+      const memberIds = new Set((d.members || []).map(m => m.id));
+      const pastFriendsMap = new Map();
+      for (const g of state.groups) {
+        for (const m of (g.members || [])) {
+          if (m.id !== (state.user && state.user.id) && !memberIds.has(m.id) && !pastFriendsMap.has(m.id)) {
+            pastFriendsMap.set(m.id, m);
+          }
+        }
+      }
+      const quickFriends = Array.from(pastFriendsMap.values());
+
       return `
         <div>
-          <div style="background:linear-gradient(135deg,#059669,#0f766e); color:white; padding:22px 20px; border-bottom-left-radius:28px; border-bottom-right-radius:28px;">
+          <div style="background:linear-gradient(135deg,${isCompleted ? '#334155,#1e293b' : '#059669,#0f766e'}); color:white; padding:22px 20px; border-bottom-left-radius:28px; border-bottom-right-radius:28px;">
             <div class="row-between" style="margin-bottom:14px;">
               <button class="btn-dark" onclick="state.activeGroupId=null; render();">← Back</button>
               <div style="display:flex; gap:8px; align-items:center;">
@@ -472,26 +684,46 @@
                 <span style="font-size:12px; font-weight:700;">Code: ${esc(d.group.inviteCode)}</span>
               </div>
             </div>
-            <div style="font-size:20px; font-weight:800;">${esc(d.group.name)}</div>
-            <div style="font-size:12px; opacity:0.85; margin-top:4px;">${d.members.length} members</div>
+            <div class="row-between">
+              <div style="font-size:20px; font-weight:800;">${esc(d.group.name)}</div>
+              ${isCompleted ? `<span style="background:rgba(255,255,255,0.18); padding:4px 10px; border-radius:999px; font-size:11px; font-weight:700;">✓ Completed</span>` : ''}
+            </div>
+            <div style="font-size:12px; opacity:0.85; margin-top:4px;">${d.members.length} members • Created by ${esc(d.group.createdByName || 'Member')}</div>
           </div>
+
           <div class="pad-page stack-4">
+            ${isCompleted ? `
+              <div style="background:var(--amber-50); border:1px solid var(--amber-200); border-radius:18px; padding:12px 14px;">
+                <div style="font-size:12px; font-weight:800; color:var(--amber-700);">Historic Archive (Read-Only)</div>
+                <div style="font-size:12px; color:var(--amber-700); margin-top:4px;">
+                  Marked completed${d.group.completedByName ? ' by ' + esc(d.group.completedByName) : ''}. No edits, expenses, or settlements allowed. Only ${esc(d.group.createdByName || 'the creator')} can reopen this group.
+                </div>
+                ${isCreator ? `<button class="chip-sm" style="margin-top:8px; background:var(--amber-600); color:white;" onclick="reopenGroup('${esc(d.group.id)}')">Reopen Group</button>` : ''}
+              </div>
+            ` : `
+              <div class="row-between" style="background:var(--bg-card); border:1px solid var(--border-card); border-radius:16px; padding:10px 14px;">
+                <span style="font-size:12px; color:var(--text-secondary);">Finished this trip & settled up?</span>
+                <button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);" onclick="openCompleteGroupModal()">Mark Completed</button>
+              </div>
+            `}
+
             <div class="pill-tabs three">
               <button class="pill-tab ${state.groupTab==='expenses'?'active':''}" onclick="state.groupTab='expenses'; render();">Expenses</button>
               <button class="pill-tab ${state.groupTab==='balances'?'active':''}" onclick="state.groupTab='balances'; render();">Balances</button>
               <button class="pill-tab ${state.groupTab==='members'?'active':''}" onclick="state.groupTab='members'; render();">Members</button>
             </div>
+
             ${state.groupTab === 'expenses' ? `
               <div class="list-card">
-                ${d.expenses.length === 0 ? `<div style="padding:24px; text-align:center; font-size:12px; color:var(--slate-400);">No expenses yet. Tap + below to add one.</div>` : d.expenses.map(e => {
+                ${d.expenses.length === 0 ? `<div style="padding:24px; text-align:center; font-size:12px; color:var(--text-muted);">No expenses yet.${isCompleted ? '' : ' Tap + below to add one.'}</div>` : d.expenses.map(e => {
                   const sum = splitSummary(e, d.members);
                   const hasExcl = sum.includes('Excl.');
                   return `
                   <div class="list-row" style="cursor:pointer;" onclick="openExpenseDetail('${esc(e.id)}')">
                     <div>
                       <div style="font-size:14px; font-weight:600;">${esc(e.description)}</div>
-                      <div style="font-size:12px; color:var(--slate-500);">${esc(e.paidByName)} paid ${fmtCents(e.amountCents, cur)}</div>
-                      ${sum ? `<div style="font-size:11px; font-weight:600; color:${hasExcl ? 'var(--amber-700)' : 'var(--slate-400)'}; margin-top:2px;">${esc(sum)}</div>` : ''}
+                      <div style="font-size:12px; color:var(--text-secondary);">${esc(e.paidByName)} paid ${fmtCents(e.amountCents, cur)}</div>
+                      ${sum ? `<div style="font-size:11px; font-weight:600; color:${hasExcl ? 'var(--amber-700)' : 'var(--text-muted)'}; margin-top:2px;">${esc(sum)}</div>` : ''}
                     </div>
                     <strong>${fmtCents(e.amountCents, cur)}</strong>
                   </div>
@@ -506,7 +738,7 @@
                       <div style="font-size:13px; font-weight:700;">${esc(debt.fromUserName)} owes ${esc(debt.toUserName)}</div>
                       <div style="font-size:13px; font-weight:700;" class="neg">${fmtCents(debt.amountCents, cur)}</div>
                     </div>
-                    <button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);" onclick="settleDebt('${esc(debt.fromUserId)}','${esc(debt.toUserId)}',${debt.amountCents})">Settle</button>
+                    ${isCompleted ? `<span class="chip-sm">Locked</span>` : `<button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);" onclick="settleDebt('${esc(debt.fromUserId)}','${esc(debt.toUserId)}',${debt.amountCents})">Settle</button>`}
                   </div>
                 `).join('')}
               </div>
@@ -530,7 +762,7 @@
                             <span>${esc(cat)}</span>
                             <span>${pct}% • <strong>${fmtCents(cents, cur)}</strong></span>
                           </div>
-                          <div style="height:6px; background:var(--slate-100); border-radius:999px; overflow:hidden;">
+                          <div style="height:6px; background:var(--bg-subtle); border-radius:999px; overflow:hidden;">
                             <div style="width:${pct}%; height:100%; background:var(--emerald-600);"></div>
                           </div>
                         </div>
@@ -540,12 +772,41 @@
                 `;
               })()}
             ` : `
+              ${!isCompleted ? `
+                <div class="card stack-4">
+                  <div style="font-size:13px; font-weight:700;">Add Member by Email</div>
+                  <div style="display:flex; gap:8px;">
+                    <input class="field-input" id="mAddMemberEmail" type="email" placeholder="friend@email.com" />
+                    <button class="btn-dark" style="background:var(--emerald-600); white-space:nowrap;" onclick="addMemberByEmail()">Add</button>
+                  </div>
+                  ${quickFriends.length > 0 ? `
+                    <div>
+                      <div style="font-size:11px; font-weight:700; color:var(--text-muted); margin-bottom:6px;">QUICK ADD FROM PAST TRIPS</div>
+                      <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                        ${quickFriends.map(f => `
+                          <button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700); border:1px solid var(--emerald-200);" onclick="quickAddFriend('${esc(f.email)}')">+ ${esc(f.name)}</button>
+                        `).join('')}
+                      </div>
+                    </div>
+                  ` : ''}
+                </div>
+              ` : ''}
               <div class="card">
                 <div style="font-weight:700;">Invite Code: ${esc(d.group.inviteCode)}</div>
-                <div style="font-size:12px; color:var(--slate-500); margin-top:4px;">Share this code so friends can join from their own device.</div>
+                <div style="font-size:12px; color:var(--text-secondary); margin-top:4px;">Share this code so friends can join from their own device.</div>
               </div>
               <div class="list-card">
-                ${d.members.map(m => `<div class="list-row"><div><strong>${esc(m.name)}</strong><div style="font-size:12px; color:var(--slate-500);">${esc(m.email)}</div></div></div>`).join('')}
+                ${d.members.map(m => `
+                  <div class="list-row">
+                    <div class="row-start">
+                      ${renderAvatar(m, '#059669', 36)}
+                      <div>
+                        <strong>${esc(m.name)}${m.id === d.group.createdBy ? ' <span style="font-size:10px; color:var(--emerald-600);">(Creator)</span>' : ''}</strong>
+                        <div style="font-size:12px; color:var(--text-secondary);">${esc(m.email)}</div>
+                      </div>
+                    </div>
+                  </div>
+                `).join('')}
               </div>
             `}
           </div>
@@ -618,31 +879,89 @@
         const exp = d && d.expenses.find(x => x.id === m.expenseId);
         if (!d || !exp) return '';
         const cur = d.group.currency;
+        const isCompleted = d.group.status === 'completed';
         const splitMap = Object.fromEntries((exp.splits || []).map(s => [s.userId, s.shareCents]));
         return `
           <div class="sheet-backdrop">
             <div class="sheet">
               <div class="sheet-head"><strong>${esc(exp.description)}</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
               <div class="sheet-body stack-4">
-                <div class="card" style="background:var(--slate-50);">
-                  <div style="font-size:11px; font-weight:700; color:var(--slate-400);">PAID BY ${esc(exp.paidByName.toUpperCase())}</div>
+                <div class="card" style="background:var(--bg-subtle);">
+                  <div style="font-size:11px; font-weight:700; color:var(--text-muted);">PAID BY ${esc(exp.paidByName.toUpperCase())}</div>
                   <div style="font-size:24px; font-weight:800; margin-top:2px;">${fmtCents(exp.amountCents, cur)}</div>
-                  <div style="font-size:12px; color:var(--slate-500); margin-top:4px;">${esc(exp.category)} • ${esc(splitSummary(exp, d.members))}</div>
+                  <div style="font-size:12px; color:var(--text-secondary); margin-top:4px;">${esc(exp.category)} • ${esc(splitSummary(exp, d.members))}</div>
                 </div>
                 <div class="list-card">
                   ${d.members.map(mem => {
                     const share = splitMap[mem.id] || 0;
                     return `
                       <div class="list-row">
-                        <span style="font-size:13px; font-weight:600; color:${share > 0 ? 'var(--slate-800)' : 'var(--slate-400)'};">${esc(mem.name)}${mem.id === exp.paidBy ? ' (Payer)' : ''}</span>
-                        <strong style="font-size:13px; color:${share > 0 ? 'var(--slate-900)' : 'var(--slate-400)'};">${share > 0 ? fmtCents(share, cur) : 'Excluded'}</strong>
+                        <span style="font-size:13px; font-weight:600; color:${share > 0 ? 'var(--text-primary)' : 'var(--text-muted)'};">${esc(mem.name)}${mem.id === exp.paidBy ? ' (Payer)' : ''}</span>
+                        <strong style="font-size:13px; color:${share > 0 ? 'var(--text-primary)' : 'var(--text-muted)'};">${share > 0 ? fmtCents(share, cur) : 'Excluded'}</strong>
                       </div>
                     `;
                   }).join('')}
                 </div>
-                <div style="display:grid; grid-template-columns:1fr 2fr; gap:10px;">
-                  <button class="btn-outline" style="color:var(--rose-700);" onclick="deleteExpenseById('${esc(exp.id)}')">Delete</button>
-                  <button class="btn-emerald" onclick="openEditExpense('${esc(exp.id)}')">Edit Expense</button>
+                ${isCompleted ? `
+                  <div style="background:var(--amber-50); border:1px solid var(--amber-200); color:var(--amber-700); padding:10px 12px; border-radius:12px; font-size:12px; font-weight:700; text-align:center;">
+                    Read-only archive — reopen group to edit or delete
+                  </div>
+                ` : `
+                  <div style="display:grid; grid-template-columns:1fr 2fr; gap:10px;">
+                    <button class="btn-outline" style="color:var(--rose-700);" onclick="deleteExpenseById('${esc(exp.id)}')">Delete</button>
+                    <button class="btn-emerald" onclick="openEditExpense('${esc(exp.id)}')">Edit Expense</button>
+                  </div>
+                `}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+      if (m.type === 'editProfile') {
+        return `
+          <div class="sheet-backdrop">
+            <div class="sheet">
+              <div class="sheet-head"><strong>Edit Profile</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
+              <div class="sheet-body stack-4">
+                <div class="row-start">
+                  ${renderAvatar({ name: m.name || state.user.name, avatarData: m.avatarData }, '#0f172a', 58)}
+                  <div style="display:flex; flex-direction:column; gap:6px;">
+                    <label class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700); display:inline-block; text-align:center;">
+                      Choose Photo
+                      <input type="file" accept="image/*" style="display:none;" onchange="handleAvatarFile(event)" />
+                    </label>
+                    ${m.avatarData ? `<button class="chip-sm" style="color:var(--rose-700);" onclick="state.modal.avatarData=null; render();">Remove Photo</button>` : ''}
+                  </div>
+                </div>
+                <input class="field-input" id="mProfName" placeholder="Display Name" value="${esc(m.name || '')}" oninput="state.modal.name=this.value;" />
+                ${m.error ? `<div class="error-box">${esc(m.error)}</div>` : ''}
+                <button class="btn-emerald" onclick="saveProfile()">Save Profile</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+      if (m.type === 'completeGroupConfirm') {
+        const d = state.groupDetail;
+        if (!d) return '';
+        const hasOpenDebts = (d.simplifiedDebts || []).length > 0;
+        return `
+          <div class="sheet-backdrop">
+            <div class="sheet">
+              <div class="sheet-head"><strong>Mark Group as Completed?</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
+              <div class="sheet-body stack-4">
+                ${hasOpenDebts ? `
+                  <div style="background:var(--amber-50); border:1px solid var(--amber-200); color:var(--amber-700); padding:10px 12px; border-radius:12px; font-size:12px; font-weight:700;">
+                    Note: This group still has unsettled balances (${d.simplifiedDebts.length}).
+                  </div>
+                ` : ''}
+                <div style="font-size:13px; color:var(--text-secondary); line-height:1.5;">
+                  Once marked as <strong>Completed</strong>, this group becomes a read-only historic archive — no expenses, edits, settlements, or new members can be added.<br /><br />
+                  Any member can mark a group Completed, but <strong>only the group creator (${esc(d.group.createdByName || 'the creator')})</strong> can reopen it later.
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                  <button class="btn-outline" onclick="state.modal=null; render();">Cancel</button>
+                  <button class="btn-emerald" onclick="confirmCompleteGroup()">Mark Completed</button>
                 </div>
               </div>
             </div>
@@ -834,13 +1153,119 @@
     };
 
     window.openAddExpenseFlow = async () => {
+      const activeList = state.groups.filter(g => g.status !== 'completed');
       if (state.groups.length === 0) return showToast('Create or join a group first.');
-      const gid = state.activeGroupId || state.groups[0].id;
-      if (!state.groupDetail || state.groupDetail.group.id !== gid) {
-        state.groupDetail = await api('/api/groups/' + gid);
+      const targetId = state.activeGroupId || (activeList[0] && activeList[0].id);
+      if (!targetId) return showToast('All groups are completed. Reopen one or create a new group.');
+      if (!state.groupDetail || state.groupDetail.group.id !== targetId) {
+        state.groupDetail = await api('/api/groups/' + targetId);
+      }
+      if (state.groupDetail.group.status === 'completed') {
+        return showToast('This group is marked Completed (read-only).');
       }
       state.modal = { type: 'addExpense', category: 'Food', paidBy: state.user.id };
       render();
+    };
+
+    window.toggleActivityGroup = (gid, wasExpanded) => {
+      state.expandedActivityGroups[gid] = !wasExpanded;
+      render();
+    };
+
+    window.openEditProfileModal = () => {
+      state.modal = { type: 'editProfile', name: state.user.name || '', avatarData: state.user.avatarData || null, error: '' };
+      render();
+    };
+
+    window.handleAvatarFile = (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 180;
+          canvas.height = 180;
+          const ctx = canvas.getContext('2d');
+          const minSide = Math.min(img.width, img.height);
+          const sx = (img.width - minSide) / 2;
+          const sy = (img.height - minSide) / 2;
+          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, 180, 180);
+          state.modal.avatarData = canvas.toDataURL('image/jpeg', 0.8);
+          render();
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    };
+
+    window.saveProfile = async () => {
+      const name = (state.modal && state.modal.name ? state.modal.name : '').trim();
+      if (name.length < 2) {
+        state.modal.error = 'Name must be at least 2 characters.';
+        render();
+        return;
+      }
+      try {
+        const res = await api('/api/auth/me', {
+          method: 'PUT',
+          body: JSON.stringify({ name, avatarData: state.modal.avatarData || null })
+        });
+        state.user = res.user;
+        localStorage.setItem(USER_KEY, JSON.stringify(res.user));
+        state.modal = null;
+        await loadDashboard();
+        showToast('Profile updated!');
+      } catch (e) {
+        state.modal.error = e.message;
+        render();
+      }
+    };
+
+    window.addMemberByEmail = async () => {
+      const input = document.getElementById('mAddMemberEmail');
+      const email = input ? input.value.trim() : '';
+      if (!email) return;
+      await quickAddFriend(email);
+    };
+
+    window.quickAddFriend = async (email) => {
+      if (!state.activeGroupId) return;
+      try {
+        await api('/api/groups/' + state.activeGroupId + '/members', {
+          method: 'POST',
+          body: JSON.stringify({ email })
+        });
+        await openGroup(state.activeGroupId);
+        await loadDashboard();
+        showToast('Member added!');
+      } catch (e) { showToast(e.message); }
+    };
+
+    window.openCompleteGroupModal = () => {
+      state.modal = { type: 'completeGroupConfirm' };
+      render();
+    };
+
+    window.confirmCompleteGroup = async () => {
+      if (!state.activeGroupId) return;
+      try {
+        await api('/api/groups/' + state.activeGroupId + '/complete', { method: 'POST', body: '{}' });
+        state.modal = null;
+        await openGroup(state.activeGroupId);
+        await loadDashboard();
+        showToast('Group marked as Completed.');
+      } catch (e) { showToast(e.message); }
+    };
+
+    window.reopenGroup = async (gid) => {
+      try {
+        await api('/api/groups/' + gid + '/reopen', { method: 'POST', body: '{}' });
+        await openGroup(gid);
+        await loadDashboard();
+        showToast('Group reopened.');
+      } catch (e) { showToast(e.message); }
     };
 
     window.openExpenseDetail = (expenseId) => {

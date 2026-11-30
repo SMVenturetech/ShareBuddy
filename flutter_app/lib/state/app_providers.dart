@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
@@ -7,6 +8,35 @@ final authStorageProvider = Provider<AuthStorage>((ref) => AuthStorage());
 
 final apiClientProvider = Provider<ApiClient>((ref) {
   return ApiClient(ref.watch(authStorageProvider));
+});
+
+class ThemeModeNotifier extends StateNotifier<ThemeMode> {
+  final AuthStorage _storage;
+
+  ThemeModeNotifier(this._storage) : super(ThemeMode.system) {
+    _load();
+  }
+
+  Future<void> _load() async {
+    final saved = await _storage.getThemeMode();
+    if (saved == 'light') {
+      state = ThemeMode.light;
+    } else if (saved == 'dark') {
+      state = ThemeMode.dark;
+    } else {
+      state = ThemeMode.system;
+    }
+  }
+
+  Future<void> setMode(ThemeMode mode) async {
+    state = mode;
+    final raw = mode == ThemeMode.light ? 'light' : (mode == ThemeMode.dark ? 'dark' : 'system');
+    await _storage.setThemeMode(raw);
+  }
+}
+
+final themeModeProvider = StateNotifierProvider<ThemeModeNotifier, ThemeMode>((ref) {
+  return ThemeModeNotifier(ref.watch(authStorageProvider));
 });
 
 class AuthState {
@@ -96,6 +126,23 @@ class AuthNotifier extends StateNotifier<AuthState> {
       state = state.copyWith(busy: false, error: e.toString());
       return false;
     }
+  }
+
+  Future<void> updateProfile({
+    required String name,
+    String? avatarData,
+    bool updateAvatar = false,
+  }) async {
+    final token = await _storage.getToken();
+    final updatedUser = await _api.updateProfile(
+      name: name,
+      avatarData: avatarData,
+      updateAvatar: updateAvatar,
+    );
+    if (token != null && token.isNotEmpty) {
+      await _storage.saveSession(token: token, user: updatedUser);
+    }
+    state = state.copyWith(user: updatedUser);
   }
 
   Future<void> logout() async {
