@@ -582,37 +582,66 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                   ],
                 ),
-                InkWell(
-                  onTap: () => _showToast('All balances are synced with cloud.'),
-                  borderRadius: BorderRadius.circular(14),
-                  child: Stack(
-                    children: [
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: colors.card,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: colors.border),
-                        ),
-                        child: Icon(Icons.notifications_none_rounded,
-                            color: colors.textSecondary),
-                      ),
-                      Positioned(
-                        top: 10,
-                        right: 10,
+                Row(
+                  children: [
+                    Tooltip(
+                      message: colors.isDark ? 'Switch to Light mode' : 'Switch to Dark mode',
+                      child: InkWell(
+                        onTap: () {
+                          final nextMode = colors.isDark ? ThemeMode.light : ThemeMode.dark;
+                          ref.read(themeModeProvider.notifier).setMode(nextMode);
+                        },
+                        borderRadius: BorderRadius.circular(14),
                         child: Container(
-                          width: 8,
-                          height: 8,
+                          width: 42,
+                          height: 42,
                           decoration: BoxDecoration(
-                            color: AppPalette.emerald600,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: colors.card, width: 1.5),
+                            color: colors.card,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: colors.border),
+                          ),
+                          child: Icon(
+                            colors.isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                            size: 20,
+                            color: colors.isDark ? const Color(0xFFFBBF24) : colors.textSecondary,
                           ),
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(width: 8),
+                    InkWell(
+                      onTap: () => _showToast('All balances are synced with cloud.'),
+                      borderRadius: BorderRadius.circular(14),
+                      child: Stack(
+                        children: [
+                          Container(
+                            width: 42,
+                            height: 42,
+                            decoration: BoxDecoration(
+                              color: colors.card,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: colors.border),
+                            ),
+                            child: Icon(Icons.notifications_none_rounded,
+                                color: colors.textSecondary),
+                          ),
+                          Positioned(
+                            top: 10,
+                            right: 10,
+                            child: Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                color: AppPalette.emerald600,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: colors.card, width: 1.5),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

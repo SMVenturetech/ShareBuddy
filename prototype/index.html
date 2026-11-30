@@ -416,7 +416,10 @@
                   <div style="font-size:17px; font-weight:700;">${esc(state.user.name)}</div>
                 </div>
               </div>
-              <button class="chip-sm" style="background:var(--bg-card); border:1px solid var(--border-card);" onclick="loadDashboard(true)">↻ Sync</button>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <button class="chip-sm" style="background:var(--bg-card); border:1px solid var(--border-card); font-size:14px; padding:5px 9px;" title="${document.body.classList.contains('dark') ? 'Switch to Light mode' : 'Switch to Dark mode'}" onclick="setTheme(document.body.classList.contains('dark') ? 'light' : 'dark')">${document.body.classList.contains('dark') ? '☀️' : '🌙'}</button>
+                <button class="chip-sm" style="background:var(--bg-card); border:1px solid var(--border-card);" onclick="loadDashboard(true)">↻ Sync</button>
+              </div>
             </div>
 
             <div class="card">
