@@ -31,12 +31,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   void _showToast(String msg) {
     if (!mounted) return;
+    final colors = AppColors.of(context);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(msg),
+        content: Text(
+          msg,
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500),
+        ),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        backgroundColor: AppPalette.slate900,
+        backgroundColor: colors.isDark ? const Color(0xFF1E293B) : AppPalette.slate900,
       ),
     );
   }
@@ -520,6 +524,74 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  Widget _buildBalanceStatCard({
+    required String label,
+    required String amountText,
+    required IconData icon,
+    required Color bg,
+    required Color border,
+    required Color iconBg,
+    required Color fg,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: iconBg,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, size: 18, color: fg),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: fg,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    amountText,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: fg,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   // ---- TAB 0: DASHBOARD / HOME ----
   Widget _buildDashboardTab(
     AppUser? user,
@@ -720,110 +792,35 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: colors.amberBg,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: colors.amberBorder),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 34,
-                                height: 34,
-                                decoration: BoxDecoration(
-                                  color: AppPalette.amber600.withOpacity(0.16),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Icon(Icons.north_east_rounded,
-                                    size: 18, color: colors.amberText),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'YOU OWE',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w700,
-                                        color: colors.amberText,
-                                      ),
-                                    ),
-                                    Text(
-                                      formatCents(youOwe, currency: primaryCurrency),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w700,
-                                        color: colors.amberText,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: _buildBalanceStatCard(
+                            label: 'YOU OWE',
+                            amountText: formatCents(youOwe, currency: primaryCurrency),
+                            icon: Icons.north_east_rounded,
+                            bg: colors.amberBg,
+                            border: colors.amberBorder,
+                            iconBg: AppPalette.amber600.withOpacity(0.16),
+                            fg: colors.amberText,
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: colors.emeraldBg,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: colors.emeraldBorder),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 34,
-                                height: 34,
-                                decoration: BoxDecoration(
-                                  color: AppPalette.emerald600.withOpacity(0.16),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Icon(Icons.south_west_rounded,
-                                    size: 18, color: colors.emeraldText),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'YOU ARE OWED',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w700,
-                                        color: colors.emeraldText,
-                                      ),
-                                    ),
-                                    Text(
-                                      formatCents(owedToYou, currency: primaryCurrency),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w700,
-                                        color: colors.emeraldText,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _buildBalanceStatCard(
+                            label: 'YOU ARE OWED',
+                            amountText: formatCents(owedToYou, currency: primaryCurrency),
+                            icon: Icons.south_west_rounded,
+                            bg: colors.emeraldBg,
+                            border: colors.emeraldBorder,
+                            iconBg: AppPalette.emerald600.withOpacity(0.16),
+                            fg: colors.emeraldText,
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ],
               ),

@@ -521,7 +521,7 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                     const SizedBox(height: 10),
                     Text(
                       _error!,
-                      style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12),
+                      style: TextStyle(color: colors.dangerText, fontSize: 12),
                     ),
                   ],
                   const SizedBox(height: 18),

@@ -45,6 +45,7 @@ jobs:
           cp /tmp/MainActivity.kt.bak android/app/src/main/kotlin/com/smventure/xpense_split/MainActivity.kt || true
           cp /tmp/widget_test.dart.bak test/widget_test.dart || true
           flutter pub get
+          dart run flutter_launcher_icons
 
       - name: Configure Android Release Signing (if secrets set)
         working-directory: ./flutter_app
