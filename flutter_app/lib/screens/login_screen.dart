@@ -13,18 +13,36 @@ class LoginScreen extends ConsumerStatefulWidget {
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _isRegister = false;
+  bool _signupCodeSent = false;
   bool _obscurePassword = true;
+  String? _signupInfo;
   final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
+  final _otpCtrl = TextEditingController();
 
   @override
   void dispose() {
     _nameCtrl.dispose();
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
+    _otpCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _sendSignupOtp() async {
+    final notifier = ref.read(authProvider.notifier);
+    final msg = await notifier.sendSignupOtp(
+      _nameCtrl.text.trim(),
+      _emailCtrl.text.trim(),
+    );
+    if (msg != null && mounted) {
+      setState(() {
+        _signupCodeSent = true;
+        _signupInfo = msg;
+      });
+    }
   }
 
   Future<void> _submit() async {
@@ -33,8 +51,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final email = _emailCtrl.text.trim();
     final password = _passwordCtrl.text;
 
+    if (_isRegister && !_signupCodeSent) {
+      await _sendSignupOtp();
+      return;
+    }
+
     final ok = _isRegister
-        ? await notifier.register(_nameCtrl.text.trim(), email, password)
+        ? await notifier.register(
+            _nameCtrl.text.trim(),
+            email,
+            password,
+            _otpCtrl.text.trim(),
+          )
         : await notifier.login(email, password);
 
     if (ok && mounted) {
@@ -159,7 +187,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 child: GestureDetector(
                                   onTap: () {
                                     ref.read(authProvider.notifier).clearError();
-                                    setState(() => _isRegister = false);
+                                    setState(() {
+                                      _isRegister = false;
+                                      _signupCodeSent = false;
+                                      _signupInfo = null;
+                                      _otpCtrl.clear();
+                                    });
                                   },
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(vertical: 10),
@@ -300,6 +333,94 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   return null;
                                 },
                               ),
+                              if (_isRegister && _signupCodeSent) ...[
+                                const SizedBox(height: 14),
+                                if (_signupInfo != null)
+                                  Container(
+                                    width: double.infinity,
+                                    margin: const EdgeInsets.only(bottom: 12),
+                                    padding: const EdgeInsets.all(12),
+                                    decoration: BoxDecoration(
+                                      color: colors.emeraldBg,
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: colors.emeraldBorder),
+                                    ),
+                                    child: Text(
+                                      _signupInfo!,
+                                      style: TextStyle(
+                                        color: colors.emeraldText,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                TextFormField(
+                                  controller: _otpCtrl,
+                                  keyboardType: TextInputType.number,
+                                  maxLength: 6,
+                                  decoration: InputDecoration(
+                                    labelText: '6-Digit Verification Code',
+                                    counterText: '',
+                                    prefixIcon: const Icon(Icons.verified_user_outlined),
+                                    filled: true,
+                                    fillColor: colors.inputFill,
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(16),
+                                      borderSide: BorderSide(color: colors.border),
+                                    ),
+                                    enabledBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(16),
+                                      borderSide: BorderSide(color: colors.border),
+                                    ),
+                                  ),
+                                  validator: (v) {
+                                    if (_isRegister &&
+                                        _signupCodeSent &&
+                                        !RegExp(r'^\d{6}$').hasMatch((v ?? '').trim())) {
+                                      return 'Enter the 6-digit code from your email';
+                                    }
+                                    return null;
+                                  },
+                                ),
+                                const SizedBox(height: 6),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    TextButton(
+                                      onPressed: auth.busy
+                                          ? null
+                                          : () {
+                                              ref.read(authProvider.notifier).clearError();
+                                              setState(() {
+                                                _signupCodeSent = false;
+                                                _signupInfo = null;
+                                                _otpCtrl.clear();
+                                              });
+                                            },
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: colors.textSecondary,
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                      child: const Text('Change email',
+                                          style: TextStyle(fontSize: 12)),
+                                    ),
+                                    TextButton(
+                                      onPressed: auth.busy ? null : _sendSignupOtp,
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: AppPalette.emerald600,
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                      child: const Text(
+                                        'Resend code',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                               if (!_isRegister)
                                 Align(
                                   alignment: Alignment.centerRight,
@@ -363,7 +484,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   ),
                                 )
                               : Text(
-                                  _isRegister ? 'Create Account' : 'Log In',
+                                  _isRegister
+                                      ? (_signupCodeSent
+                                          ? 'Verify & Create Account'
+                                          : 'Send Verification Code')
+                                      : 'Log In',
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w700,
                                     fontSize: 14,

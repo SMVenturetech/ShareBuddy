@@ -94,16 +94,30 @@ class ApiClient {
     await _request('GET', '/api/health', authenticated: false);
   }
 
+  Future<String> sendSignupOtp({
+    required String name,
+    required String email,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/api/auth/send-signup-otp',
+      authenticated: false,
+      body: {'name': name, 'email': email},
+    );
+    return (data['message'] as String?) ?? 'Verification code sent.';
+  }
+
   Future<({String token, AppUser user})> register({
     required String name,
     required String email,
     required String password,
+    required String otp,
   }) async {
     final data = await _request(
       'POST',
       '/api/auth/register',
       authenticated: false,
-      body: {'name': name, 'email': email, 'password': password},
+      body: {'name': name, 'email': email, 'password': password, 'otp': otp},
     );
     return (
       token: data['token'] as String,

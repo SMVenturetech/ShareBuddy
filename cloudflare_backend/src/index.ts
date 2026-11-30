@@ -16,6 +16,7 @@ import {
   PasswordResetRow,
   PublicUser,
   SettlementRow,
+  SignupVerificationRow,
   UserRow,
 } from './types';
 
@@ -62,17 +63,22 @@ function escapeHtml(input: string): string {
     .replace(/'/g, '&#39;');
 }
 
-async function sendPasswordResetEmail(
+async function sendOtpEmail(
   env: Env,
-  toEmail: string,
-  userName: string,
-  otp: string
+  params: {
+    toEmail: string;
+    userName: string;
+    otp: string;
+    subject: string;
+    introText: string;
+    ignoreNote: string;
+  }
 ): Promise<{ ok: boolean; error?: string }> {
   if (!env.RESEND_API_KEY) {
     return {
       ok: false,
       error:
-        'Password reset email is not configured on the server yet. Add RESEND_API_KEY in GitHub Secrets and re-run Deploy Cloudflare Backend.',
+        'Email verification service is not configured on the server yet. Add RESEND_API_KEY in GitHub Secrets and re-run Deploy Cloudflare Backend.',
     };
   }
 
@@ -85,10 +91,10 @@ async function sendPasswordResetEmail(
     },
     body: JSON.stringify({
       from,
-      to: [toEmail],
-      subject: 'Your XpenseSplit password reset code',
-      text: `Hi ${userName},\n\nUse this 6-digit code to reset your XpenseSplit password: ${otp}\n\nThis code expires in 15 minutes. If you did not request a password reset, you can ignore this email.`,
-      html: `<p>Hi ${escapeHtml(userName)},</p><p>Use this 6-digit code to reset your <strong>XpenseSplit</strong> password:</p><p style="font-size:24px;font-weight:700;letter-spacing:4px;">${otp}</p><p>This code expires in 15 minutes. If you did not request a password reset, you can ignore this email.</p>`,
+      to: [params.toEmail],
+      subject: params.subject,
+      text: `Hi ${params.userName},\n\n${params.introText} ${params.otp}\n\nThis code expires in 15 minutes. ${params.ignoreNote}`,
+      html: `<p>Hi ${escapeHtml(params.userName)},</p><p>${escapeHtml(params.introText)}</p><p style="font-size:24px;font-weight:700;letter-spacing:4px;">${params.otp}</p><p>This code expires in 15 minutes. ${escapeHtml(params.ignoreNote)}</p>`,
     }),
   });
 
@@ -96,7 +102,7 @@ async function sendPasswordResetEmail(
     const detail = await res.text().catch(() => '');
     return {
       ok: false,
-      error: `Failed to send reset email (${res.status}). ${detail}`.trim(),
+      error: `Failed to send verification email (${res.status}). ${detail}`.trim(),
     };
   }
   return { ok: true };
@@ -343,15 +349,76 @@ export default {
       }
 
       // ---- AUTH ROUTES ----
+      if (method === 'POST' && path === '/api/auth/send-signup-otp') {
+        const body = await readBody<{ name?: string; email?: string }>(request);
+        const name = body?.name?.trim() || 'there';
+        const email = body?.email?.trim().toLowerCase() ?? '';
+
+        if (!email.includes('@')) {
+          return errorJson('Please provide a valid email address.');
+        }
+
+        const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ?')
+          .bind(email)
+          .first<{ id: string }>();
+        if (existing) {
+          return errorJson('An account with this email already exists. Please log in.', 409);
+        }
+
+        const now = new Date().toISOString();
+        const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+        const verificationId = crypto.randomUUID();
+        const otp = generateOtpCode();
+        const otpHash = await hashResetOtp(`signup:${email}`, otp, env.JWT_SECRET);
+
+        await env.DB.batch([
+          env.DB.prepare(
+            'UPDATE signup_verifications SET used_at = ? WHERE email = ? AND used_at IS NULL'
+          ).bind(now, email),
+          env.DB.prepare(
+            'INSERT INTO signup_verifications (id, email, otp_hash, expires_at, attempts, used_at, created_at) VALUES (?, ?, ?, ?, 0, NULL, ?)'
+          ).bind(verificationId, email, otpHash, expiresAt, now),
+        ]);
+
+        const sent = await sendOtpEmail(env, {
+          toEmail: email,
+          userName: name,
+          otp,
+          subject: 'Your XpenseSplit verification code',
+          introText: 'Use this 6-digit code to verify your email and create your XpenseSplit account:',
+          ignoreNote: 'If you did not try to sign up, you can ignore this email.',
+        });
+        if (!sent.ok) {
+          await env.DB.prepare('DELETE FROM signup_verifications WHERE id = ?')
+            .bind(verificationId)
+            .run();
+          return errorJson(sent.error ?? 'Failed to send verification email.', 502);
+        }
+
+        return json({
+          ok: true,
+          message: `A 6-digit verification code has been sent to ${email}.`,
+        });
+      }
+
       if (method === 'POST' && path === '/api/auth/register') {
-        const body = await readBody<{ name?: string; email?: string; password?: string }>(request);
+        const body = await readBody<{
+          name?: string;
+          email?: string;
+          password?: string;
+          otp?: string;
+        }>(request);
         const name = body?.name?.trim() ?? '';
         const email = body?.email?.trim().toLowerCase() ?? '';
         const password = body?.password ?? '';
+        const otp = body?.otp?.trim() ?? '';
 
         if (name.length < 2) return errorJson('Name must be at least 2 characters.');
         if (!email.includes('@')) return errorJson('Please provide a valid email address.');
         if (password.length < 6) return errorJson('Password must be at least 6 characters.');
+        if (!/^\d{6}$/.test(otp)) {
+          return errorJson('Please enter the 6-digit verification code sent to your email.');
+        }
 
         const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ?')
           .bind(email)
@@ -360,15 +427,52 @@ export default {
           return errorJson('An account with this email already exists.', 409);
         }
 
+        const verifyRow = await env.DB.prepare(
+          `SELECT * FROM signup_verifications
+           WHERE email = ? AND used_at IS NULL
+           ORDER BY created_at DESC
+           LIMIT 1`
+        )
+          .bind(email)
+          .first<SignupVerificationRow>();
+
+        if (!verifyRow || new Date(verifyRow.expires_at).getTime() <= Date.now()) {
+          return errorJson('Invalid or expired verification code. Please request a new code.', 400);
+        }
+
+        if (verifyRow.attempts >= 5) {
+          return errorJson(
+            'Too many invalid attempts. Please request a new verification code.',
+            429
+          );
+        }
+
+        const validOtp = await verifyResetOtp(
+          `signup:${email}`,
+          otp,
+          verifyRow.otp_hash,
+          env.JWT_SECRET
+        );
+        if (!validOtp) {
+          await env.DB.prepare('UPDATE signup_verifications SET attempts = attempts + 1 WHERE id = ?')
+            .bind(verifyRow.id)
+            .run();
+          return errorJson('Invalid or expired verification code.', 400);
+        }
+
         const id = crypto.randomUUID();
         const passwordHash = await hashPassword(password);
         const now = new Date().toISOString();
 
-        await env.DB.prepare(
-          'INSERT INTO users (id, name, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?)'
-        )
-          .bind(id, name, email, passwordHash, now)
-          .run();
+        await env.DB.batch([
+          env.DB.prepare('UPDATE signup_verifications SET used_at = ? WHERE id = ?').bind(
+            now,
+            verifyRow.id
+          ),
+          env.DB.prepare(
+            'INSERT INTO users (id, name, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?)'
+          ).bind(id, name, email, passwordHash, now),
+        ]);
 
         const user: PublicUser = { id, name, email, avatarData: null };
         const token = await signJwt(user, env.JWT_SECRET);
@@ -437,7 +541,14 @@ export default {
             ).bind(resetId, userRow.id, email, otpHash, expiresAt, now),
           ]);
 
-          const sent = await sendPasswordResetEmail(env, userRow.email, userRow.name, otp);
+          const sent = await sendOtpEmail(env, {
+            toEmail: userRow.email,
+            userName: userRow.name,
+            otp,
+            subject: 'Your XpenseSplit password reset code',
+            introText: 'Use this 6-digit code to reset your XpenseSplit password:',
+            ignoreNote: 'If you did not request a password reset, you can ignore this email.',
+          });
           if (!sent.ok) {
             await env.DB.prepare('DELETE FROM password_resets WHERE id = ?').bind(resetId).run();
             return errorJson(sent.error ?? 'Failed to send reset email.', 502);

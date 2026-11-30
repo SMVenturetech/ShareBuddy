@@ -293,6 +293,11 @@
       theme: localStorage.getItem(THEME_KEY) || 'system',
       authMode: 'login',
       authError: '',
+      authInfo: '',
+      signupCodeSent: false,
+      signupName: '',
+      signupEmail: '',
+      signupPass: '',
       tab: 'home',
       activityFilter: 'all',
       expandedActivityGroups: {},
@@ -378,16 +383,24 @@
 
           <div class="card stack-4">
             <div class="pill-tabs">
-              <button class="pill-tab ${!reg ? 'active' : ''}" onclick="state.authMode='login'; state.authError=''; render();">Log In</button>
+              <button class="pill-tab ${!reg ? 'active' : ''}" onclick="state.authMode='login'; state.authError=''; state.authInfo=''; state.signupCodeSent=false; render();">Log In</button>
               <button class="pill-tab ${reg ? 'active' : ''}" onclick="state.authMode='register'; state.authError=''; render();">Sign Up</button>
             </div>
             <form onsubmit="submitAuth(event)" class="stack-4">
-              ${reg ? `<input class="field-input" id="authName" required placeholder="Full Name" />` : ''}
-              <input class="field-input" id="authEmail" type="email" required placeholder="Email Address" />
-              <input class="field-input" id="authPass" type="password" required placeholder="Password (min 6 chars)" />
+              ${reg ? `<input class="field-input" id="authName" required placeholder="Full Name" value="${esc(state.signupName || '')}" oninput="state.signupName=this.value;" />` : ''}
+              <input class="field-input" id="authEmail" type="email" required placeholder="Email Address" value="${esc(reg ? (state.signupEmail || '') : '')}" oninput="if(state.authMode==='register') state.signupEmail=this.value;" />
+              <input class="field-input" id="authPass" type="password" required placeholder="Password (min 6 chars)" value="${esc(reg ? (state.signupPass || '') : '')}" oninput="if(state.authMode==='register') state.signupPass=this.value;" />
+              ${reg && state.signupCodeSent ? `
+                ${state.authInfo ? `<div style="background:var(--emerald-50); border:1px solid var(--emerald-200); color:var(--emerald-700); padding:10px 12px; border-radius:12px; font-size:12px; font-weight:600;">${esc(state.authInfo)}</div>` : ''}
+                <input class="field-input" id="authOtp" maxlength="6" required placeholder="6-Digit Verification Code" />
+                <div class="row-between">
+                  <button type="button" style="background:none; border:none; color:var(--text-secondary); font-size:12px; font-weight:600; cursor:pointer;" onclick="state.signupCodeSent=false; state.authInfo=''; state.authError=''; render();">Change email</button>
+                  <button type="button" style="background:none; border:none; color:var(--emerald-600); font-size:12px; font-weight:700; cursor:pointer;" onclick="resendSignupOtp()">Resend code</button>
+                </div>
+              ` : ''}
               ${!reg ? `<div style="text-align:right;"><button type="button" style="background:none; border:none; color:var(--emerald-600); font-size:12px; font-weight:700; cursor:pointer;" onclick="openForgotModal()">Forgot password?</button></div>` : ''}
               ${state.authError ? `<div class="error-box">${esc(state.authError)}</div>` : ''}
-              <button class="btn-emerald" type="submit">${reg ? 'Create Account' : 'Log In'}</button>
+              <button class="btn-emerald" type="submit">${reg ? (state.signupCodeSent ? 'Verify & Create Account' : 'Send Verification Code') : 'Log In'}</button>
             </form>
           </div>
         </div>
@@ -1006,6 +1019,22 @@
       return '';
     }
 
+    window.resendSignupOtp = async () => {
+      state.authError = '';
+      try {
+        const res = await api('/api/auth/send-signup-otp', {
+          method: 'POST',
+          body: JSON.stringify({ name: state.signupName || '', email: state.signupEmail || '' })
+        });
+        state.signupCodeSent = true;
+        state.authInfo = res.message || 'Verification code sent.';
+        render();
+      } catch (err) {
+        state.authError = err.message;
+        render();
+      }
+    };
+
     window.submitAuth = async (e) => {
       e.preventDefault();
       state.authError = '';
@@ -1013,11 +1042,30 @@
       const password = document.getElementById('authPass').value;
       const name = document.getElementById('authName') ? document.getElementById('authName').value.trim() : '';
       try {
+        if (state.authMode === 'register' && !state.signupCodeSent) {
+          state.signupName = name;
+          state.signupEmail = email;
+          state.signupPass = password;
+          const res = await api('/api/auth/send-signup-otp', {
+            method: 'POST',
+            body: JSON.stringify({ name, email })
+          });
+          state.signupCodeSent = true;
+          state.authInfo = res.message || 'Verification code sent.';
+          render();
+          return;
+        }
+        const otp = document.getElementById('authOtp') ? document.getElementById('authOtp').value.trim() : '';
         const path = state.authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
         const data = await api(path, {
           method: 'POST',
-          body: JSON.stringify(state.authMode === 'register' ? { name, email, password } : { email, password })
+          body: JSON.stringify(state.authMode === 'register' ? { name, email, password, otp } : { email, password })
         });
+        state.signupCodeSent = false;
+        state.signupName = '';
+        state.signupEmail = '';
+        state.signupPass = '';
+        state.authInfo = '';
         state.token = data.token;
         state.user = data.user;
         localStorage.setItem(TOKEN_KEY, data.token);

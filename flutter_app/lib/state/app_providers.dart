@@ -115,10 +115,22 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
-  Future<bool> register(String name, String email, String password) async {
+  Future<String?> sendSignupOtp(String name, String email) async {
     state = state.copyWith(busy: true, clearError: true);
     try {
-      final res = await _api.register(name: name, email: email, password: password);
+      final msg = await _api.sendSignupOtp(name: name, email: email);
+      state = state.copyWith(busy: false);
+      return msg;
+    } catch (e) {
+      state = state.copyWith(busy: false, error: e.toString());
+      return null;
+    }
+  }
+
+  Future<bool> register(String name, String email, String password, String otp) async {
+    state = state.copyWith(busy: true, clearError: true);
+    try {
+      final res = await _api.register(name: name, email: email, password: password, otp: otp);
       await _storage.saveSession(token: res.token, user: res.user);
       state = state.copyWith(busy: false, user: res.user);
       return true;

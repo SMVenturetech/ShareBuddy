@@ -16,6 +16,16 @@ export interface PasswordResetRow {
   created_at: string;
 }
 
+export interface SignupVerificationRow {
+  id: string;
+  email: string;
+  otp_hash: string;
+  expires_at: string;
+  attempts: number;
+  used_at: string | null;
+  created_at: string;
+}
+
 export interface UserRow {
   id: string;
   name: string;
