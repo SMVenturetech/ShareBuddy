@@ -91,10 +91,45 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
   bool _saving = false;
   String? _error;
 
+  List<SettleUpTarget> _targetsForGroup(String groupId) {
+    final group = widget.groups.firstWhere(
+      (g) => g.id == groupId,
+      orElse: () => widget.groups.first,
+    );
+    if (group.members.isEmpty) {
+      return widget.targets;
+    }
+    final targetById = {for (final t in widget.targets) t.userId: t};
+    final filtered = <SettleUpTarget>[];
+    for (final m in group.members) {
+      if (m.id == widget.currentUserId) continue;
+      final existing = targetById[m.id];
+      filtered.add(existing ??
+          SettleUpTarget(
+            userId: m.id,
+            name: m.name,
+            netCents: 0,
+            avatarBytes: m.avatarBytes,
+          ));
+    }
+    return filtered;
+  }
+
   @override
   void initState() {
     super.initState();
-    _groupId = widget.initialGroupId ?? widget.groups.first.id;
+    if (widget.initialGroupId != null &&
+        widget.groups.any((g) => g.id == widget.initialGroupId)) {
+      _groupId = widget.initialGroupId!;
+    } else if (widget.initialTargetUserId != null) {
+      final matching = widget.groups.where(
+        (g) => g.members.any((m) => m.id == widget.initialTargetUserId),
+      );
+      _groupId = matching.isNotEmpty ? matching.first.id : widget.groups.first.id;
+    } else {
+      _groupId = widget.groups.first.id;
+    }
+
     _isThirdPartyPair = widget.allMembers != null &&
         widget.allMembers!.length >= 2 &&
         widget.initialFromUserId != null &&
@@ -104,11 +139,23 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
     _fromUserId = widget.initialFromUserId;
     _toUserId = widget.initialToUserId;
 
-    final defaultTarget = widget.targets.firstWhere(
+    final scopedTargets = _targetsForGroup(_groupId);
+    if (scopedTargets.isEmpty) {
+      _selectedUserId = '';
+      _youPay = true;
+      _amountCtrl = TextEditingController(
+        text: widget.suggestedCents != null && widget.suggestedCents! > 0
+            ? (widget.suggestedCents! / 100.0).toStringAsFixed(2)
+            : '',
+      );
+      return;
+    }
+
+    final defaultTarget = scopedTargets.firstWhere(
       (t) => t.userId == widget.initialTargetUserId,
-      orElse: () => widget.targets.firstWhere(
+      orElse: () => scopedTargets.firstWhere(
         (t) => t.netCents.abs() > 0,
-        orElse: () => widget.targets.first,
+        orElse: () => scopedTargets.first,
       ),
     );
     _selectedUserId = defaultTarget.userId;
@@ -143,6 +190,11 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
     final cents = (val * 100).round();
     if (cents <= 0) {
       setState(() => _error = 'Enter a valid amount greater than 0.');
+      return;
+    }
+
+    if (!_isThirdPartyPair && _selectedUserId.isEmpty) {
+      setState(() => _error = 'No other members found in the selected group.');
       return;
     }
 
@@ -182,11 +234,17 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final target = widget.targets.firstWhere((t) => t.userId == _selectedUserId);
+    final visibleTargets = _targetsForGroup(_groupId);
     final selectedGroup = widget.groups.firstWhere(
       (g) => g.id == _groupId,
       orElse: () => widget.groups.first,
     );
+    final SettleUpTarget? target = visibleTargets.isEmpty
+        ? null
+        : visibleTargets.firstWhere(
+            (t) => t.userId == _selectedUserId,
+            orElse: () => visibleTargets.first,
+          );
     final sym = currencySymbol(selectedGroup.currency);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     final colors = AppColors.of(context);
@@ -327,7 +385,7 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                     const SizedBox(height: 16),
                   ] else ...[
                     Text(
-                      'Select Friend',
+                      'Select Friend in ${selectedGroup.name}',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -335,79 +393,93 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    SizedBox(
-                      height: 44,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: widget.targets.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 8),
-                        itemBuilder: (_, idx) {
-                          final item = widget.targets[idx];
-                          final active = item.userId == _selectedUserId;
-                          return InkWell(
-                            onTap: () => _selectFriend(item),
-                            borderRadius: BorderRadius.circular(16),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: active ? AppPalette.emerald600 : colors.cardAlt,
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                  color: active ? AppPalette.emerald600 : colors.border,
+                    if (visibleTargets.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: colors.pillBg,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Text(
+                          'No other members in ${selectedGroup.name} yet.',
+                          style: TextStyle(fontSize: 12, color: colors.textMuted),
+                        ),
+                      )
+                    else ...[
+                      SizedBox(
+                        height: 44,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: visibleTargets.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 8),
+                          itemBuilder: (_, idx) {
+                            final item = visibleTargets[idx];
+                            final active = item.userId == _selectedUserId;
+                            return InkWell(
+                              onTap: () => _selectFriend(item),
+                              borderRadius: BorderRadius.circular(16),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: active ? AppPalette.emerald600 : colors.cardAlt,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: active ? AppPalette.emerald600 : colors.border,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    UserAvatar(
+                                      userId: item.userId,
+                                      name: item.name,
+                                      avatarBytes: item.avatarBytes,
+                                      size: 24,
+                                      radius: 12,
+                                      fontSize: 10,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      item.shortName,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: active ? Colors.white : colors.textPrimary,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                              child: Row(
-                                children: [
-                                  UserAvatar(
-                                    userId: item.userId,
-                                    name: item.name,
-                                    avatarBytes: item.avatarBytes,
-                                    size: 24,
-                                    radius: 12,
-                                    fontSize: 10,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    item.shortName,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      color: active ? Colors.white : colors.textPrimary,
-                                    ),
-                                  ),
-                                ],
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: colors.pillBg,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: _DirectionPill(
+                                label: 'You paid ${target!.shortName}',
+                                active: _youPay,
+                                onTap: () => setState(() => _youPay = true),
                               ),
                             ),
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: colors.pillBg,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: _DirectionPill(
-                              label: 'You paid ${target.shortName}',
-                              active: _youPay,
-                              onTap: () => setState(() => _youPay = true),
+                            Expanded(
+                              child: _DirectionPill(
+                                label: '${target.shortName} paid you',
+                                active: !_youPay,
+                                onTap: () => setState(() => _youPay = false),
+                              ),
                             ),
-                          ),
-                          Expanded(
-                            child: _DirectionPill(
-                              label: '${target.shortName} paid you',
-                              active: !_youPay,
-                              onTap: () => setState(() => _youPay = false),
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
+                    ],
                     const SizedBox(height: 16),
                   ],
                   Container(
@@ -496,7 +568,25 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                             ))
                         .toList(),
                     onChanged: (v) {
-                      if (v != null) setState(() => _groupId = v);
+                      if (v == null || v == _groupId) return;
+                      final nextTargets = _targetsForGroup(v);
+                      setState(() {
+                        _groupId = v;
+                        _error = null;
+                        if (nextTargets.isEmpty) {
+                          _selectedUserId = '';
+                        } else if (!nextTargets.any((t) => t.userId == _selectedUserId)) {
+                          final picked = nextTargets.firstWhere(
+                            (t) => t.netCents.abs() > 0,
+                            orElse: () => nextTargets.first,
+                          );
+                          _selectedUserId = picked.userId;
+                          _youPay = picked.netCents < 0;
+                          if (picked.netCents.abs() > 0 && widget.suggestedCents == null) {
+                            _amountCtrl.text = (picked.netCents.abs() / 100.0).toStringAsFixed(2);
+                          }
+                        }
+                      });
                     },
                   ),
                   const SizedBox(height: 12),
@@ -526,7 +616,9 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                   ],
                   const SizedBox(height: 18),
                   FilledButton(
-                    onPressed: _saving ? null : _submit,
+                    onPressed: (_saving || (!_isThirdPartyPair && visibleTargets.isEmpty))
+                        ? null
+                        : _submit,
                     style: FilledButton.styleFrom(
                       backgroundColor: AppPalette.emerald600,
                       foregroundColor: Colors.white,

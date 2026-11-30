@@ -468,7 +468,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return;
     }
 
+    final scopedGroups = targetUserId != null
+        ? activeGroups
+            .where((g) => g.members.isEmpty || g.members.any((m) => m.id == targetUserId))
+            .toList()
+        : activeGroups
+            .where((g) => g.members.isEmpty || g.members.any((m) => m.id != user.id))
+            .toList();
+
+    if (scopedGroups.isEmpty) {
+      _showToast('No active shared group with friends available to settle.');
+      return;
+    }
+
+    final scopedMemberIds = scopedGroups
+        .expand((g) => g.members.map((m) => m.id))
+        .where((id) => id != user.id)
+        .toSet();
+
     final targets = friends
+        .where((f) => scopedMemberIds.isEmpty || scopedMemberIds.contains(f.userId))
         .map((f) => SettleUpTarget(
               userId: f.userId,
               name: f.name,
@@ -477,14 +496,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ))
         .toList();
 
-    final initialGid = (groupId != null && activeGroups.any((g) => g.id == groupId))
-        ? groupId
-        : activeGroups.first.id;
+    if (targets.isEmpty) {
+      _showToast('No active groups with friends available to settle.');
+      return;
+    }
+
+    String initialGid;
+    if (groupId != null && scopedGroups.any((g) => g.id == groupId)) {
+      initialGid = groupId;
+    } else {
+      final unsettled = scopedGroups.where((g) => g.myNetCents != 0);
+      initialGid = unsettled.isNotEmpty ? unsettled.first.id : scopedGroups.first.id;
+    }
 
     final settled = await showSettleUpSheet(
       context: context,
       currentUserId: user.id,
-      groups: activeGroups,
+      groups: scopedGroups,
       targets: targets,
       initialGroupId: initialGid,
       initialTargetUserId: targetUserId,
