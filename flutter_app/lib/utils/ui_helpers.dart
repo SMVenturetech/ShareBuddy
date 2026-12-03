@@ -25,6 +25,13 @@ class AppPalette {
   static const amber200 = Color(0xFFFDE68A);
   static const amber600 = Color(0xFFD97706);
   static const amber700 = Color(0xFFB45309);
+
+  static const violet50 = Color(0xFFF5F3FF);
+  static const violet200 = Color(0xFFDDD6FE);
+  static const violet600 = Color(0xFF7C3AED);
+  static const violet700 = Color(0xFF6D28D9);
+  static const indigo600 = Color(0xFF4F46E5);
+  static const indigo700 = Color(0xFF4338CA);
 }
 
 class AppColors {
@@ -45,6 +52,9 @@ class AppColors {
   final Color amberBg;
   final Color amberBorder;
   final Color amberText;
+  final Color violetBg;
+  final Color violetBorder;
+  final Color violetText;
   final Color dangerBg;
   final Color dangerBorder;
   final Color dangerText;
@@ -67,6 +77,9 @@ class AppColors {
     required this.amberBg,
     required this.amberBorder,
     required this.amberText,
+    required this.violetBg,
+    required this.violetBorder,
+    required this.violetText,
     required this.dangerBg,
     required this.dangerBorder,
     required this.dangerText,
@@ -93,6 +106,9 @@ class AppColors {
         amberBg: AppPalette.amber50,
         amberBorder: AppPalette.amber200,
         amberText: AppPalette.amber700,
+        violetBg: AppPalette.violet50,
+        violetBorder: AppPalette.violet200,
+        violetText: AppPalette.violet700,
         dangerBg: Color(0xFFFFF1F2),
         dangerBorder: Color(0xFFFECDD3),
         dangerText: Color(0xFFBE123C),
@@ -116,6 +132,9 @@ class AppColors {
       amberBg: Color(0xFF451A03),
       amberBorder: Color(0xFFB45309),
       amberText: Color(0xFFFCD34D),
+      violetBg: Color(0xFF2E1065),
+      violetBorder: Color(0xFF6D28D9),
+      violetText: Color(0xFFC4B5FD),
       dangerBg: Color(0xFF4C0519),
       dangerBorder: Color(0xFF9F1239),
       dangerText: Color(0xFFFDA4AF),
@@ -203,6 +222,22 @@ const List<CategoryVisual> appCategories = [
     bg: Color(0xFFFFFBEB),
     fg: Color(0xFFD97706),
     border: Color(0xFFFDE68A),
+  ),
+  CategoryVisual(
+    id: 'OTT',
+    label: 'OTT & Subscriptions',
+    icon: Icons.live_tv_rounded,
+    bg: Color(0xFFF5F3FF),
+    fg: Color(0xFF7C3AED),
+    border: Color(0xFFDDD6FE),
+  ),
+  CategoryVisual(
+    id: 'WiFi',
+    label: 'WiFi & Internet',
+    icon: Icons.wifi_rounded,
+    bg: Color(0xFFEFF6FF),
+    fg: Color(0xFF2563EB),
+    border: Color(0xFFBFDBFE),
   ),
   CategoryVisual(
     id: 'Groceries',
@@ -366,4 +401,82 @@ String formatMonthLabel(String rawDate) {
   final parsed = DateTime.tryParse(rawDate);
   if (parsed == null) return 'Recent';
   return DateFormat('MMMM yyyy').format(parsed.toLocal());
+}
+
+const List<String> weekdayLabels = [
+  '',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+];
+
+const List<String> ordinalLabels = ['', '1st', '2nd', '3rd', '4th'];
+
+String ordinalDaySuffix(int day) {
+  if (day >= 11 && day <= 13) return '${day}th';
+  switch (day % 10) {
+    case 1:
+      return '${day}st';
+    case 2:
+      return '${day}nd';
+    case 3:
+      return '${day}rd';
+    default:
+      return '${day}th';
+  }
+}
+
+String describeRecurringRule(String frequency, String rule) {
+  final parts = rule.split(':');
+  if (frequency == 'weekly') {
+    final wd = int.tryParse(parts.length > 1 ? parts[1] : '1') ?? 1;
+    return 'Every ${weekdayLabels[wd.clamp(1, 7)]}';
+  }
+  if (parts.isNotEmpty && parts[0] == 'monthly_weekday') {
+    final ord = int.tryParse(parts.length > 1 ? parts[1] : '1') ?? 1;
+    final wd = int.tryParse(parts.length > 2 ? parts[2] : '1') ?? 1;
+    return 'Every ${ordinalLabels[ord.clamp(1, 4)]} ${weekdayLabels[wd.clamp(1, 7)]} of month';
+  }
+  final day = int.tryParse(parts.length > 1 ? parts[1] : '1') ?? 1;
+  return 'Every ${ordinalDaySuffix(day.clamp(1, 28))} of month';
+}
+
+String computeRecurringPreviewDate(String frequency, String rule) {
+  final now = DateTime.now();
+  if (frequency == 'weekly') {
+    final parts = rule.split(':');
+    final targetWd = (int.tryParse(parts.length > 1 ? parts[1] : '1') ?? 1).clamp(1, 7);
+    var cand = DateTime(now.year, now.month, now.day).add(const Duration(days: 7));
+    while (cand.weekday != targetWd) {
+      cand = cand.add(const Duration(days: 1));
+    }
+    return DateFormat('MMM d').format(cand);
+  }
+  var nextMonth = now.month + 1;
+  var nextYear = now.year;
+  if (nextMonth > 12) {
+    nextMonth = 1;
+    nextYear++;
+  }
+  final parts = rule.split(':');
+  final daysInM = DateTime(nextYear, nextMonth + 1, 0).day;
+  DateTime cand;
+  if (parts.isNotEmpty && parts[0] == 'monthly_weekday') {
+    final ord = (int.tryParse(parts.length > 1 ? parts[1] : '1') ?? 1).clamp(1, 4);
+    final wd = (int.tryParse(parts.length > 2 ? parts[2] : '1') ?? 1).clamp(1, 7);
+    final firstWd = DateTime(nextYear, nextMonth, 1).weekday;
+    var day = 1 + ((wd - firstWd + 7) % 7) + (ord - 1) * 7;
+    while (day > daysInM) {
+      day -= 7;
+    }
+    cand = DateTime(nextYear, nextMonth, day);
+  } else {
+    final day = (int.tryParse(parts.length > 1 ? parts[1] : '5') ?? 5).clamp(1, daysInM);
+    cand = DateTime(nextYear, nextMonth, day);
+  }
+  return DateFormat('MMM d, yyyy').format(cand);
 }

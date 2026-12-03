@@ -239,6 +239,8 @@
     const CURRENCY_SYMBOLS = { INR: '₹', USD: '$', EUR: '€', GBP: '£', AED: 'AED ' };
     const CATEGORIES = [
       { id: 'Food', label: 'Food & Drink' },
+      { id: 'OTT', label: 'OTT & Subscriptions' },
+      { id: 'WiFi', label: 'WiFi & Internet' },
       { id: 'Groceries', label: 'Groceries' },
       { id: 'Fuel', label: 'Fuel & Gas' },
       { id: 'Parking', label: 'Parking' },
@@ -250,9 +252,10 @@
       { id: 'Other', label: 'Other' }
     ];
 
-    function splitSummary(exp, members) {
+    function splitSummary(exp, members, groupType = 'trip') {
       if (!members || members.length === 0) return '';
       const inc = new Set((exp.splits || []).filter(s => s.shareCents > 0).map(s => s.userId));
+      if (groupType === 'circle') return `${inc.size} included`;
       const excl = members.filter(m => !inc.has(m.id));
       const mode = exp.splitType === 'exact' ? 'Exact' : (exp.splitType === 'percentage' ? 'Percentage' : 'Equally');
       if (excl.length === 0) return `Split ${mode} (${inc.size}/${members.length})`;
@@ -390,6 +393,7 @@
               ${reg ? `<input class="field-input" id="authName" required placeholder="Full Name" value="${esc(state.signupName || '')}" oninput="state.signupName=this.value;" />` : ''}
               <input class="field-input" id="authEmail" type="email" required placeholder="Email Address" value="${esc(reg ? (state.signupEmail || '') : '')}" oninput="if(state.authMode==='register') state.signupEmail=this.value;" />
               <input class="field-input" id="authPass" type="password" required placeholder="Password (min 6 chars)" value="${esc(reg ? (state.signupPass || '') : '')}" oninput="if(state.authMode==='register') state.signupPass=this.value;" />
+              ${reg ? `<input class="field-input" id="authUpi" placeholder="Primary UPI ID (optional, e.g. name@okicici)" value="${esc(state.signupUpi || '')}" oninput="state.signupUpi=this.value;" />` : ''}
               ${reg && state.signupCodeSent ? `
                 ${state.authInfo ? `<div style="background:var(--emerald-50); border:1px solid var(--emerald-200); color:var(--emerald-700); padding:10px 12px; border-radius:12px; font-size:12px; font-weight:600;">${esc(state.authInfo)}</div>` : ''}
                 <input class="field-input" id="authOtp" maxlength="6" required placeholder="6-Digit Verification Code" />
@@ -681,6 +685,7 @@
       if (!d) return `<div class="pad-page">Loading group...</div>`;
       const cur = d.group.currency;
       const isCompleted = d.group.status === 'completed';
+      const isCircle = d.group.groupType === 'circle';
       const isCreator = state.user && d.group.createdBy === state.user.id;
       const memberIds = new Set((d.members || []).map(m => m.id));
       const pastFriendsMap = new Map();
@@ -695,7 +700,7 @@
 
       return `
         <div>
-          <div style="background:linear-gradient(135deg,${isCompleted ? '#334155,#1e293b' : '#059669,#0f766e'}); color:white; padding:22px 20px; border-bottom-left-radius:28px; border-bottom-right-radius:28px;">
+          <div style="background:linear-gradient(135deg,${isCompleted ? '#334155,#1e293b' : (isCircle ? '#6d28d9,#4f46e5' : '#059669,#0f766e')}); color:white; padding:22px 20px; border-bottom-left-radius:28px; border-bottom-right-radius:28px;">
             <div class="row-between" style="margin-bottom:14px;">
               <button class="btn-dark" onclick="state.activeGroupId=null; render();">← Back</button>
               <div style="display:flex; gap:8px; align-items:center;">
@@ -719,12 +724,12 @@
                 </div>
                 ${isCreator ? `<button class="chip-sm" style="margin-top:8px; background:var(--amber-600); color:white;" onclick="reopenGroup('${esc(d.group.id)}')">Reopen Group</button>` : ''}
               </div>
-            ` : `
+            ` : (!isCircle ? `
               <div class="row-between" style="background:var(--bg-card); border:1px solid var(--border-card); border-radius:16px; padding:10px 14px;">
-                <span style="font-size:12px; color:var(--text-secondary);">Finished this trip & settled up?</span>
+                <span style="font-size:12px; color:var(--text-secondary);">Finished this trip &amp; settled up?</span>
                 <button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);" onclick="openCompleteGroupModal()">Mark Completed</button>
               </div>
-            `}
+            ` : '')}
 
             <div class="pill-tabs three">
               <button class="pill-tab ${state.groupTab==='expenses'?'active':''}" onclick="state.groupTab='expenses'; render();">Expenses</button>
@@ -735,7 +740,7 @@
             ${state.groupTab === 'expenses' ? `
               <div class="list-card">
                 ${d.expenses.length === 0 ? `<div style="padding:24px; text-align:center; font-size:12px; color:var(--text-muted);">No expenses yet.${isCompleted ? '' : ' Tap + below to add one.'}</div>` : d.expenses.map(e => {
-                  const sum = splitSummary(e, d.members);
+                  const sum = splitSummary(e, d.members, d.group.groupType);
                   const hasExcl = sum.includes('Excl.');
                   return `
                   <div class="list-row" style="cursor:pointer;" onclick="openExpenseDetail('${esc(e.id)}')">
@@ -863,18 +868,23 @@
         `;
       }
       if (m.type === 'createGroup') {
+        const grpType = m.groupType || 'trip';
         return `
           <div class="sheet-backdrop">
             <div class="sheet">
-              <div class="sheet-head"><strong>Create Group</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
+              <div class="sheet-head"><strong>Create Group / Circle</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
               <div class="sheet-body stack-4">
-                <input class="field-input" id="mGrpName" placeholder="Group Name" />
+                <div class="pill-tabs">
+                  <button class="pill-tab ${grpType==='trip'?'active':''}" onclick="state.modal.groupType='trip'; render();">🌴 Trip / Event</button>
+                  <button class="pill-tab ${grpType==='circle'?'active':''}" onclick="state.modal.groupType='circle'; render();">🔄 Everyday Circle</button>
+                </div>
+                <input class="field-input" id="mGrpName" placeholder="${grpType==='circle' ? 'Circle Name (e.g. Office Food Time)' : 'Group Name'}" />
                 <select class="field-select" id="mGrpCur">
                   <option value="INR">INR (₹)</option>
                   <option value="USD">USD ($)</option>
                   <option value="EUR">EUR (€)</option>
                 </select>
-                <button class="btn-emerald" onclick="createGroup()">Create Group</button>
+                <button class="btn-emerald" style="${grpType==='circle'?'background:#7c3aed;':''}" onclick="createGroup()">Create ${grpType==='circle'?'Circle':'Group'}</button>
               </div>
             </div>
           </div>
@@ -899,7 +909,9 @@
         if (!d || !exp) return '';
         const cur = d.group.currency;
         const isCompleted = d.group.status === 'completed';
+        const isCircle = d.group.groupType === 'circle';
         const splitMap = Object.fromEntries((exp.splits || []).map(s => [s.userId, s.shareCents]));
+        const displayMembers = isCircle ? d.members.filter(mem => (splitMap[mem.id] || 0) > 0) : d.members;
         return `
           <div class="sheet-backdrop">
             <div class="sheet">
@@ -908,10 +920,10 @@
                 <div class="card" style="background:var(--bg-subtle);">
                   <div style="font-size:11px; font-weight:700; color:var(--text-muted);">PAID BY ${esc(exp.paidByName.toUpperCase())}</div>
                   <div style="font-size:24px; font-weight:800; margin-top:2px;">${fmtCents(exp.amountCents, cur)}</div>
-                  <div style="font-size:12px; color:var(--text-secondary); margin-top:4px;">${esc(exp.category)} • ${esc(splitSummary(exp, d.members))}</div>
+                  <div style="font-size:12px; color:var(--text-secondary); margin-top:4px;">${esc(exp.category)} • ${esc(splitSummary(exp, d.members, d.group.groupType))}</div>
                 </div>
                 <div class="list-card">
-                  ${d.members.map(mem => {
+                  ${displayMembers.map(mem => {
                     const share = splitMap[mem.id] || 0;
                     return `
                       <div class="list-row">
@@ -953,6 +965,7 @@
                   </div>
                 </div>
                 <input class="field-input" id="mProfName" placeholder="Display Name" value="${esc(m.name || '')}" oninput="state.modal.name=this.value;" />
+                <input class="field-input" id="mProfUpi" placeholder="Primary UPI ID (optional, e.g. name@okicici)" value="${esc(m.upiId || '')}" oninput="state.modal.upiId=this.value;" />
                 ${m.error ? `<div class="error-box">${esc(m.error)}</div>` : ''}
                 <button class="btn-emerald" onclick="saveProfile()">Save Profile</button>
               </div>
@@ -1059,15 +1072,17 @@
           return;
         }
         const otp = document.getElementById('authOtp') ? document.getElementById('authOtp').value.trim() : '';
+        const upiId = document.getElementById('authUpi') ? document.getElementById('authUpi').value.trim() : (state.signupUpi || '');
         const path = state.authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
         const data = await api(path, {
           method: 'POST',
-          body: JSON.stringify(state.authMode === 'register' ? { name, email, password, otp } : { email, password })
+          body: JSON.stringify(state.authMode === 'register' ? { name, email, password, otp, upiId } : { email, password })
         });
         state.signupCodeSent = false;
         state.signupName = '';
         state.signupEmail = '';
         state.signupPass = '';
+        state.signupUpi = '';
         state.authInfo = '';
         state.token = data.token;
         state.user = data.user;
@@ -1185,7 +1200,8 @@
           method: 'POST',
           body: JSON.stringify({
             name: document.getElementById('mGrpName').value.trim(),
-            currency: document.getElementById('mGrpCur').value
+            currency: document.getElementById('mGrpCur').value,
+            groupType: (state.modal && state.modal.groupType) || 'trip'
           })
         });
         state.modal = null;
@@ -1227,7 +1243,7 @@
     };
 
     window.openEditProfileModal = () => {
-      state.modal = { type: 'editProfile', name: state.user.name || '', avatarData: state.user.avatarData || null, error: '' };
+      state.modal = { type: 'editProfile', name: state.user.name || '', avatarData: state.user.avatarData || null, upiId: state.user.upiId || '', error: '' };
       render();
     };
 
@@ -1264,7 +1280,7 @@
       try {
         const res = await api('/api/auth/me', {
           method: 'PUT',
-          body: JSON.stringify({ name, avatarData: state.modal.avatarData || null })
+          body: JSON.stringify({ name, avatarData: state.modal.avatarData || null, upiId: state.modal.upiId || '' })
         });
         state.user = res.user;
         localStorage.setItem(USER_KEY, JSON.stringify(res.user));

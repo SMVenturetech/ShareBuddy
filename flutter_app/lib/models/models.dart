@@ -16,6 +16,7 @@ class AppUser {
   final String name;
   final String email;
   final String? avatarData;
+  final String? upiId;
   final Uint8List? avatarBytes;
 
   AppUser({
@@ -23,6 +24,7 @@ class AppUser {
     required this.name,
     required this.email,
     this.avatarData,
+    this.upiId,
   }) : avatarBytes = decodeAvatarBytes(avatarData);
 
   String get shortName {
@@ -37,6 +39,7 @@ class AppUser {
       name: json['name'] as String,
       email: json['email'] as String,
       avatarData: json['avatarData'] as String?,
+      upiId: json['upiId'] as String?,
     );
   }
 
@@ -45,6 +48,7 @@ class AppUser {
         'name': name,
         'email': email,
         if (avatarData != null) 'avatarData': avatarData,
+        if (upiId != null) 'upiId': upiId,
       };
 }
 
@@ -55,12 +59,14 @@ class GroupSummary {
   final String inviteCode;
   final String createdBy;
   final String? createdByName;
+  final String groupType; // 'trip' | 'circle'
   final String status;
   final String? completedAt;
   final String? completedBy;
   final String? completedByName;
   final String createdAt;
   final int memberCount;
+  final int recurringCount;
   final int myNetCents;
   final int totalGroupSpendCents;
   final int myShareCents;
@@ -74,12 +80,14 @@ class GroupSummary {
     required this.inviteCode,
     required this.createdBy,
     this.createdByName,
+    this.groupType = 'trip',
     this.status = 'active',
     this.completedAt,
     this.completedBy,
     this.completedByName,
     required this.createdAt,
     required this.memberCount,
+    this.recurringCount = 0,
     required this.myNetCents,
     this.totalGroupSpendCents = 0,
     this.myShareCents = 0,
@@ -88,6 +96,7 @@ class GroupSummary {
   });
 
   bool get isCompleted => status == 'completed';
+  bool get isCircle => groupType == 'circle';
 
   factory GroupSummary.fromJson(Map<String, dynamic> json) {
     final rawMembers = (json['members'] as List<dynamic>? ?? []);
@@ -98,12 +107,14 @@ class GroupSummary {
       inviteCode: (json['inviteCode'] as String?) ?? '',
       createdBy: (json['createdBy'] as String?) ?? '',
       createdByName: json['createdByName'] as String?,
+      groupType: (json['groupType'] as String?) ?? 'trip',
       status: (json['status'] as String?) ?? 'active',
       completedAt: json['completedAt'] as String?,
       completedBy: json['completedBy'] as String?,
       completedByName: json['completedByName'] as String?,
       createdAt: (json['createdAt'] as String?) ?? '',
       memberCount: (json['memberCount'] as num?)?.toInt() ?? 1,
+      recurringCount: (json['recurringCount'] as num?)?.toInt() ?? 0,
       myNetCents: (json['myNetCents'] as num?)?.toInt() ?? 0,
       totalGroupSpendCents: (json['totalGroupSpendCents'] as num?)?.toInt() ?? 0,
       myShareCents: (json['myShareCents'] as num?)?.toInt() ?? 0,
@@ -269,6 +280,74 @@ class SimplifiedDebt {
   }
 }
 
+class RecurringBillItem {
+  final String id;
+  final String groupId;
+  final String groupName;
+  final String groupType;
+  final String currency;
+  final String description;
+  final int amountCents;
+  final String paidBy;
+  final String paidByName;
+  final String? payerUpiId;
+  final String splitType;
+  final String category;
+  final String frequency;
+  final String scheduleRule;
+  final String scheduleLabel;
+  final String nextDueDate;
+  final bool isDue;
+  final List<ExpenseSplitItem> splits;
+
+  const RecurringBillItem({
+    required this.id,
+    required this.groupId,
+    required this.groupName,
+    this.groupType = 'circle',
+    required this.currency,
+    required this.description,
+    required this.amountCents,
+    required this.paidBy,
+    required this.paidByName,
+    this.payerUpiId,
+    required this.splitType,
+    required this.category,
+    required this.frequency,
+    required this.scheduleRule,
+    required this.scheduleLabel,
+    required this.nextDueDate,
+    required this.isDue,
+    required this.splits,
+  });
+
+  factory RecurringBillItem.fromJson(Map<String, dynamic> json) {
+    final rawSplits = (json['splits'] as List<dynamic>? ?? []);
+    return RecurringBillItem(
+      id: json['id'] as String,
+      groupId: json['groupId'] as String,
+      groupName: (json['groupName'] as String?) ?? '',
+      groupType: (json['groupType'] as String?) ?? 'circle',
+      currency: (json['currency'] as String?) ?? 'INR',
+      description: json['description'] as String,
+      amountCents: (json['amountCents'] as num).toInt(),
+      paidBy: json['paidBy'] as String,
+      paidByName: (json['paidByName'] as String?) ?? 'Member',
+      payerUpiId: json['payerUpiId'] as String?,
+      splitType: (json['splitType'] as String?) ?? 'equal',
+      category: (json['category'] as String?) ?? 'OTT',
+      frequency: (json['frequency'] as String?) ?? 'monthly',
+      scheduleRule: (json['scheduleRule'] as String?) ?? 'monthly_day:1',
+      scheduleLabel: (json['scheduleLabel'] as String?) ?? 'Monthly',
+      nextDueDate: (json['nextDueDate'] as String?) ?? '',
+      isDue: json['isDue'] == true,
+      splits: rawSplits
+          .map((e) => ExpenseSplitItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
 class GroupDetail {
   final GroupSummary group;
   final List<AppUser> members;
@@ -276,6 +355,7 @@ class GroupDetail {
   final List<SettlementItem> settlements;
   final List<MemberBalance> balances;
   final List<SimplifiedDebt> simplifiedDebts;
+  final List<RecurringBillItem> recurringBills;
 
   const GroupDetail({
     required this.group,
@@ -284,6 +364,7 @@ class GroupDetail {
     required this.settlements,
     required this.balances,
     required this.simplifiedDebts,
+    this.recurringBills = const [],
   });
 
   factory GroupDetail.fromJson(Map<String, dynamic> json) {
@@ -303,6 +384,9 @@ class GroupDetail {
     final simplifiedDebts = (json['simplifiedDebts'] as List<dynamic>? ?? [])
         .map((e) => SimplifiedDebt.fromJson(e as Map<String, dynamic>))
         .toList();
+    final recurringBills = (json['recurringBills'] as List<dynamic>? ?? [])
+        .map((e) => RecurringBillItem.fromJson(e as Map<String, dynamic>))
+        .toList();
 
     return GroupDetail(
       group: GroupSummary.fromJson({
@@ -315,6 +399,7 @@ class GroupDetail {
       settlements: settlements,
       balances: balances,
       simplifiedDebts: simplifiedDebts,
+      recurringBills: recurringBills,
     );
   }
 }
@@ -324,6 +409,7 @@ class FriendBalance {
   final String name;
   final String email;
   final String? avatarData;
+  final String? upiId;
   final Uint8List? avatarBytes;
   final int netCents;
   final String currency;
@@ -334,6 +420,7 @@ class FriendBalance {
     required this.name,
     required this.email,
     this.avatarData,
+    this.upiId,
     required this.netCents,
     required this.currency,
     required this.defaultGroupId,
@@ -347,6 +434,7 @@ class FriendBalance {
       name: json['name'] as String,
       email: (json['email'] as String?) ?? '',
       avatarData: json['avatarData'] as String?,
+      upiId: json['upiId'] as String?,
       netCents: (json['netCents'] as num?)?.toInt() ?? 0,
       currency: (json['currency'] as String?) ?? 'INR',
       defaultGroupId: (json['defaultGroupId'] as String?) ?? '',
@@ -357,6 +445,7 @@ class FriendBalance {
 class GroupSpendStat {
   final String groupId;
   final String groupName;
+  final String groupType;
   final String currency;
   final String status;
   final int totalGroupSpendCents;
@@ -368,6 +457,7 @@ class GroupSpendStat {
   const GroupSpendStat({
     required this.groupId,
     required this.groupName,
+    this.groupType = 'trip',
     required this.currency,
     required this.status,
     required this.totalGroupSpendCents,
@@ -377,10 +467,13 @@ class GroupSpendStat {
     required this.avgPerHeadCents,
   });
 
+  bool get isCircle => groupType == 'circle';
+
   factory GroupSpendStat.fromJson(Map<String, dynamic> json) {
     return GroupSpendStat(
       groupId: json['groupId'] as String,
       groupName: json['groupName'] as String,
+      groupType: (json['groupType'] as String?) ?? 'trip',
       currency: (json['currency'] as String?) ?? 'INR',
       status: (json['status'] as String?) ?? 'active',
       totalGroupSpendCents: (json['totalGroupSpendCents'] as num?)?.toInt() ?? 0,
@@ -446,6 +539,7 @@ class OverallSummary {
   final int totalMySpentCents;
   final int totalMyPaidCents;
   final List<GroupSpendStat> groupSpendStats;
+  final List<RecurringBillItem> dueRecurringBills;
   final List<FriendBalance> friendBalances;
   final List<ActivityItem> recentActivity;
 
@@ -456,6 +550,7 @@ class OverallSummary {
     this.totalMySpentCents = 0,
     this.totalMyPaidCents = 0,
     this.groupSpendStats = const [],
+    this.dueRecurringBills = const [],
     required this.friendBalances,
     required this.recentActivity,
   });
@@ -470,6 +565,9 @@ class OverallSummary {
     final stats = (json['groupSpendStats'] as List<dynamic>? ?? [])
         .map((e) => GroupSpendStat.fromJson(e as Map<String, dynamic>))
         .toList();
+    final dueRecurring = (json['dueRecurringBills'] as List<dynamic>? ?? [])
+        .map((e) => RecurringBillItem.fromJson(e as Map<String, dynamic>))
+        .toList();
     return OverallSummary(
       totalOwedToYouCents: (json['totalOwedToYouCents'] as num?)?.toInt() ?? 0,
       totalYouOweCents: (json['totalYouOweCents'] as num?)?.toInt() ?? 0,
@@ -477,6 +575,7 @@ class OverallSummary {
       totalMySpentCents: (json['totalMySpentCents'] as num?)?.toInt() ?? 0,
       totalMyPaidCents: (json['totalMyPaidCents'] as num?)?.toInt() ?? 0,
       groupSpendStats: stats,
+      dueRecurringBills: dueRecurring,
       friendBalances: friends,
       recentActivity: activity,
     );

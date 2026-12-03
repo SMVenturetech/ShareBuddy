@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/models.dart';
 import '../state/app_providers.dart';
 import '../utils/csv_export.dart';
@@ -291,6 +292,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
         name: m.name,
         netCents: net,
         avatarBytes: m.avatarBytes,
+        upiId: m.upiId,
       );
     }).toList();
 
@@ -311,6 +313,101 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Settlement recorded!')),
       );
+    }
+  }
+
+  Future<void> _shareExpenseToWhatsApp(
+    GroupDetail detail,
+    ExpenseItem exp,
+    String currency,
+  ) async {
+    final payer = detail.members.where((m) => m.id == exp.paidBy).firstOrNull;
+    final splitMap = {for (final s in exp.splits) s.userId: s.shareCents};
+    final lines = <String>[
+      '*${exp.description}* (${formatCents(exp.amountCents, currency: currency)})',
+      'Group: ${detail.group.name}',
+      'Paid by: ${exp.paidByName}${(payer?.upiId ?? '').isNotEmpty ? ' (UPI: ${payer!.upiId})' : ''}',
+      '',
+      'Split breakdown:',
+      ...exp.splits.where((s) => s.shareCents > 0).map(
+            (s) => '• ${s.userName}: ${formatCents(splitMap[s.userId] ?? s.shareCents, currency: currency)}',
+          ),
+      '',
+      'Open XpenseSplit to settle up via UPI.',
+    ];
+    final text = lines.join('\n');
+    final waUri = Uri.parse('https://wa.me/?text=${Uri.encodeComponent(text)}');
+    var launched = false;
+    try {
+      launched = await launchUrl(waUri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      launched = false;
+    }
+    if (!launched) {
+      await Share.share(text, subject: exp.description);
+    }
+  }
+
+  Future<void> _postRecurringBillNow(RecurringBillItem bill) async {
+    try {
+      await ref.read(apiClientProvider).postRecurringBill(
+            groupId: bill.groupId,
+            billId: bill.id,
+          );
+      ref.invalidate(groupDetailProvider(widget.groupId));
+      ref.invalidate(groupsProvider);
+      ref.invalidate(summaryProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Posted "${bill.description}" for this cycle!')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Future<void> _skipRecurringBillNow(RecurringBillItem bill) async {
+    try {
+      await ref.read(apiClientProvider).skipRecurringBill(
+            groupId: bill.groupId,
+            billId: bill.id,
+          );
+      ref.invalidate(groupDetailProvider(widget.groupId));
+      ref.invalidate(groupsProvider);
+      ref.invalidate(summaryProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Skipped "${bill.description}" until next cycle.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Future<void> _stopRecurringBillNow(RecurringBillItem bill) async {
+    try {
+      await ref.read(apiClientProvider).deleteRecurringBill(
+            groupId: bill.groupId,
+            billId: bill.id,
+          );
+      ref.invalidate(groupDetailProvider(widget.groupId));
+      ref.invalidate(groupsProvider);
+      ref.invalidate(summaryProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Stopped recurring schedule for "${bill.description}".')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
     }
   }
 
@@ -399,8 +496,12 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
       ),
       data: (detail) {
         final currency = detail.group.currency;
-        final gradient = groupGradientFor(detail.group.id);
-        final emoji = groupEmojiFor(detail.group.name, detail.group.id);
+        final isCircle = detail.group.isCircle;
+        final accentColor = isCircle ? AppPalette.violet600 : AppPalette.emerald600;
+        final gradient = isCircle
+            ? const [AppPalette.violet700, AppPalette.indigo600]
+            : groupGradientFor(detail.group.id);
+        final emoji = isCircle ? '🔄' : groupEmojiFor(detail.group.name, detail.group.id);
         final isCompleted = detail.group.isCompleted;
         final isCreator = currentUser?.id == detail.group.createdBy;
         final myNet = detail.balances
@@ -425,11 +526,12 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                                 initialGroupId: detail.group.id,
                                 currentUserId: currentUser.id,
                                 preloadedDetail: detail,
+                                lockGroup: true,
                               ),
                             ),
                           );
                         },
-                  backgroundColor: AppPalette.emerald600,
+                  backgroundColor: accentColor,
                   foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
                   child: const Icon(Icons.add_rounded, size: 28),
@@ -766,7 +868,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                       ),
                     ),
                   )
-                else if (detail.expenses.isNotEmpty)
+                else if (!isCircle && detail.expenses.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
                     child: Container(
@@ -913,6 +1015,174 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
           ),
         ),
         const SizedBox(height: 16),
+        if (!detail.group.isCompleted && detail.recurringBills.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 8),
+            child: Text(
+              'RECURRING SCHEDULES (${detail.recurringBills.length})',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.7,
+                color: colors.textMuted,
+              ),
+            ),
+          ),
+          Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: colors.card,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(
+                color: detail.group.isCircle ? colors.violetBorder : colors.border,
+              ),
+            ),
+            child: Column(
+              children: [
+                for (var i = 0; i < detail.recurringBills.length; i++) ...[
+                  if (i > 0) Divider(height: 18, color: colors.divider),
+                  Builder(
+                    builder: (_) {
+                      final bill = detail.recurringBills[i];
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            bill.description,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w700,
+                                              color: colors.textPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                        if (bill.isDue) ...[
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 7, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: colors.amberBg,
+                                              borderRadius: BorderRadius.circular(999),
+                                              border: Border.all(color: colors.amberBorder),
+                                            ),
+                                            child: Text(
+                                              'DUE',
+                                              style: TextStyle(
+                                                fontSize: 9,
+                                                fontWeight: FontWeight.w800,
+                                                color: colors.amberText,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${formatCents(bill.amountCents, currency: currency)} • ${bill.scheduleLabel} • Next: ${bill.nextDueDate}',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: bill.isDue ? colors.amberText : colors.textMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              FilledButton(
+                                onPressed: () => _postRecurringBillNow(bill),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: detail.group.isCircle
+                                      ? AppPalette.violet600
+                                      : AppPalette.emerald600,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                  minimumSize: Size.zero,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                ),
+                                child: const Text('Post',
+                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                              ),
+                              OutlinedButton(
+                                onPressed: () async {
+                                  final posted = await Navigator.of(context).push<bool>(
+                                    MaterialPageRoute(
+                                      builder: (_) => AddExpenseScreen(
+                                        groups: [detail.group],
+                                        initialGroupId: detail.group.id,
+                                        currentUserId: currentUserId ?? detail.members.first.id,
+                                        preloadedDetail: detail,
+                                        lockGroup: true,
+                                        prefillRecurringBill: bill,
+                                      ),
+                                    ),
+                                  );
+                                  if (posted == true && mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('Updated bill posted!')),
+                                    );
+                                  }
+                                },
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  minimumSize: Size.zero,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                ),
+                                child: const Text('Edit & Post',
+                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                              ),
+                              TextButton(
+                                onPressed: () => _skipRecurringBillNow(bill),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: colors.textSecondary,
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                  minimumSize: Size.zero,
+                                ),
+                                child: const Text('Skip', style: TextStyle(fontSize: 11)),
+                              ),
+                              TextButton(
+                                onPressed: () => _stopRecurringBillNow(bill),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: colors.dangerText,
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                  minimumSize: Size.zero,
+                                ),
+                                child: const Text('Stop', style: TextStyle(fontSize: 11)),
+                              ),
+                            ],
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
         if (detail.expenses.isEmpty && detail.settlements.isEmpty)
           Container(
             padding: const EdgeInsets.all(28),
@@ -1010,6 +1280,9 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
     final totalMembers = detail.members.length;
     if (totalMembers == 0) return '';
     final includedIds = exp.splits.where((s) => s.shareCents > 0).map((s) => s.userId).toSet();
+    if (detail.group.isCircle) {
+      return '${includedIds.length} included';
+    }
     final excluded = detail.members.where((m) => !includedIds.contains(m.id)).toList();
     final methodLabel = exp.splitType == 'exact'
         ? 'Exact'
@@ -1151,7 +1424,9 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'SPLIT BREAKDOWN',
+                  detail.group.isCircle
+                      ? 'INVOLVED ($includedCount INCLUDED)'
+                      : 'SPLIT BREAKDOWN',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -1160,111 +1435,136 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                Container(
-                  decoration: BoxDecoration(
-                    color: colors.card,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: colors.border),
-                  ),
-                  child: Column(
-                    children: [
-                      for (var i = 0; i < detail.members.length; i++) ...[
-                        if (i > 0) Divider(height: 1, color: colors.divider),
-                        Builder(
-                          builder: (_) {
-                            final member = detail.members[i];
-                            final share = splitMap[member.id] ?? 0;
-                            final isExcluded = share <= 0;
-                            final isPayer = member.id == exp.paidBy;
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                              child: Row(
-                                children: [
-                                  UserAvatar(
-                                    userId: member.id,
-                                    name: member.name,
-                                    avatarBytes: isExcluded ? null : member.avatarBytes,
-                                    size: 34,
-                                    radius: 11,
-                                    fontSize: 11,
-                                    fallbackBg: isExcluded ? colors.pillBg : null,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Row(
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            member.id == currentUserId ? '${member.name} (You)' : member.name,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w600,
-                                              color: isExcluded
-                                                  ? colors.textMuted
-                                                  : colors.textPrimary,
-                                            ),
-                                          ),
-                                        ),
-                                        if (isPayer) ...[
-                                          const SizedBox(width: 6),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                                horizontal: 7, vertical: 2),
-                                            decoration: BoxDecoration(
-                                              color: colors.emeraldBg,
-                                              borderRadius: BorderRadius.circular(999),
-                                            ),
-                                            child: Text(
-                                              'Payer',
-                                              style: TextStyle(
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w700,
-                                                color: colors.emeraldText,
+                Builder(
+                  builder: (_) {
+                    final displayMembers = detail.group.isCircle
+                        ? detail.members.where((m) => (splitMap[m.id] ?? 0) > 0).toList()
+                        : detail.members;
+                    return Container(
+                      decoration: BoxDecoration(
+                        color: colors.card,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: colors.border),
+                      ),
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < displayMembers.length; i++) ...[
+                            if (i > 0) Divider(height: 1, color: colors.divider),
+                            Builder(
+                              builder: (_) {
+                                final member = displayMembers[i];
+                                final share = splitMap[member.id] ?? 0;
+                                final isExcluded = share <= 0;
+                                final isPayer = member.id == exp.paidBy;
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                                  child: Row(
+                                    children: [
+                                      UserAvatar(
+                                        userId: member.id,
+                                        name: member.name,
+                                        avatarBytes: isExcluded ? null : member.avatarBytes,
+                                        size: 34,
+                                        radius: 11,
+                                        fontSize: 11,
+                                        fallbackBg: isExcluded ? colors.pillBg : null,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Row(
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                member.id == currentUserId
+                                                    ? '${member.name} (You)'
+                                                    : member.name,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: isExcluded
+                                                      ? colors.textMuted
+                                                      : colors.textPrimary,
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                  if (isExcluded)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 8, vertical: 3),
-                                      decoration: BoxDecoration(
-                                        color: colors.pillBg,
-                                        borderRadius: BorderRadius.circular(999),
-                                      ),
-                                      child: Text(
-                                        'Excluded',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600,
-                                          color: colors.textMuted,
+                                            if (isPayer) ...[
+                                              const SizedBox(width: 6),
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(
+                                                    horizontal: 7, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: detail.group.isCircle
+                                                      ? colors.violetBg
+                                                      : colors.emeraldBg,
+                                                  borderRadius: BorderRadius.circular(999),
+                                                ),
+                                                child: Text(
+                                                  'Payer',
+                                                  style: TextStyle(
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: detail.group.isCircle
+                                                        ? colors.violetText
+                                                        : colors.emeraldText,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
                                         ),
                                       ),
-                                    )
-                                  else
-                                    Text(
-                                      formatCents(share, currency: currency),
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                        color: colors.textPrimary,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                      ],
-                    ],
+                                      if (isExcluded)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 8, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: colors.pillBg,
+                                            borderRadius: BorderRadius.circular(999),
+                                          ),
+                                          child: Text(
+                                            'Excluded',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                              color: colors.textMuted,
+                                            ),
+                                          ),
+                                        )
+                                      else
+                                        Text(
+                                          formatCents(share, currency: currency),
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: colors.textPrimary,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
+                        ],
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 14),
+                OutlinedButton.icon(
+                  onPressed: () => _shareExpenseToWhatsApp(detail, exp, currency),
+                  icon: const Icon(Icons.share_rounded, size: 17),
+                  label: const Text('Share Split on WhatsApp'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppPalette.emerald600,
+                    side: BorderSide(color: colors.emeraldBorder),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   ),
                 ),
                 if (!isCompleted) ...[
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 12),
                   Row(
                     children: [
                       Expanded(
@@ -1299,6 +1599,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                                   currentUserId: currentUserId ?? detail.members.first.id,
                                   preloadedDetail: detail,
                                   existingExpense: exp,
+                                  lockGroup: true,
                                 ),
                               ),
                             );
@@ -1311,7 +1612,9 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                           icon: const Icon(Icons.edit_rounded, size: 18),
                           label: const Text('Edit Expense'),
                           style: FilledButton.styleFrom(
-                            backgroundColor: AppPalette.emerald600,
+                            backgroundColor: detail.group.isCircle
+                                ? AppPalette.violet600
+                                : AppPalette.emerald600,
                             foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(vertical: 14),
                             shape: RoundedRectangleBorder(

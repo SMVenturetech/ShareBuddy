@@ -127,10 +127,22 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
-  Future<bool> register(String name, String email, String password, String otp) async {
+  Future<bool> register(
+    String name,
+    String email,
+    String password,
+    String otp, {
+    String? upiId,
+  }) async {
     state = state.copyWith(busy: true, clearError: true);
     try {
-      final res = await _api.register(name: name, email: email, password: password, otp: otp);
+      final res = await _api.register(
+        name: name,
+        email: email,
+        password: password,
+        otp: otp,
+        upiId: upiId,
+      );
       await _storage.saveSession(token: res.token, user: res.user);
       state = state.copyWith(busy: false, user: res.user);
       return true;
@@ -144,12 +156,16 @@ class AuthNotifier extends StateNotifier<AuthState> {
     required String name,
     String? avatarData,
     bool updateAvatar = false,
+    String? upiId,
+    bool updateUpi = false,
   }) async {
     final token = await _storage.getToken();
     final updatedUser = await _api.updateProfile(
       name: name,
       avatarData: avatarData,
       updateAvatar: updateAvatar,
+      upiId: upiId,
+      updateUpi: updateUpi,
     );
     if (token != null && token.isNotEmpty) {
       await _storage.saveSession(token: token, user: updatedUser);

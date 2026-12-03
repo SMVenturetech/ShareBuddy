@@ -20,6 +20,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _nameCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
+  final _upiCtrl = TextEditingController();
   final _otpCtrl = TextEditingController();
 
   @override
@@ -27,6 +28,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     _nameCtrl.dispose();
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
+    _upiCtrl.dispose();
     _otpCtrl.dispose();
     super.dispose();
   }
@@ -62,6 +64,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             email,
             password,
             _otpCtrl.text.trim(),
+            upiId: _upiCtrl.text.trim(),
           )
         : await notifier.login(email, password);
 
@@ -347,6 +350,38 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   return null;
                                 },
                               ),
+                              if (_isRegister) ...[
+                                const SizedBox(height: 14),
+                                TextFormField(
+                                  controller: _upiCtrl,
+                                  keyboardType: TextInputType.emailAddress,
+                                  decoration: InputDecoration(
+                                    labelText: 'Primary UPI ID (optional)',
+                                    hintText: 'e.g. name@okicici',
+                                    helperText: 'Friends use this to pay you via GPay / UPI',
+                                    prefixIcon: const Icon(Icons.account_balance_wallet_outlined),
+                                    filled: true,
+                                    fillColor: colors.inputFill,
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(16),
+                                      borderSide: BorderSide(color: colors.border),
+                                    ),
+                                    enabledBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(16),
+                                      borderSide: BorderSide(color: colors.border),
+                                    ),
+                                  ),
+                                  validator: (v) {
+                                    final raw = (v ?? '').trim();
+                                    if (raw.isEmpty) return null;
+                                    if (!RegExp(r'^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$')
+                                        .hasMatch(raw)) {
+                                      return 'Enter a valid UPI ID (e.g. name@okicici)';
+                                    }
+                                    return null;
+                                  },
+                                ),
+                              ],
                               if (_isRegister && _signupCodeSent) ...[
                                 const SizedBox(height: 14),
                                 if (_signupInfo != null)

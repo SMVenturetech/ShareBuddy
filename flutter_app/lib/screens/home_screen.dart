@@ -48,77 +48,116 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _showCreateGroupDialog() async {
     final nameCtrl = TextEditingController();
     String currency = 'INR';
+    String groupType = 'trip';
     bool busy = false;
     String? err;
 
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Create Group'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
-                  labelText: 'Group Name',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                value: currency,
-                decoration: const InputDecoration(
-                  labelText: 'Currency',
-                  border: OutlineInputBorder(),
-                ),
-                items: const [
-                  DropdownMenuItem(value: 'INR', child: Text('INR (₹)')),
-                  DropdownMenuItem(value: 'USD', child: Text('USD (\$)')),
-                  DropdownMenuItem(value: 'EUR', child: Text('EUR (€)')),
-                  DropdownMenuItem(value: 'GBP', child: Text('GBP (£)')),
-                  DropdownMenuItem(value: 'AED', child: Text('AED')),
-                ],
-                onChanged: (v) {
-                  if (v != null) currency = v;
-                },
-              ),
-              if (err != null) ...[
-                const SizedBox(height: 8),
-                Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12)),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      setDialogState(() {
-                        busy = true;
-                        err = null;
-                      });
-                      try {
-                        await ref.read(apiClientProvider).createGroup(
-                              name: nameCtrl.text.trim(),
-                              currency: currency,
-                            );
-                        await _refreshAll();
-                        if (ctx.mounted) Navigator.pop(ctx);
-                      } catch (e) {
-                        setDialogState(() {
-                          busy = false;
-                          err = e.toString();
-                        });
+        builder: (ctx, setDialogState) {
+          final isCircle = groupType == 'circle';
+          return AlertDialog(
+            title: const Text('Create Group / Circle'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(
+                        value: 'trip',
+                        label: Text('Trip', style: TextStyle(fontSize: 12)),
+                        icon: Icon(Icons.flight_takeoff_rounded, size: 16),
+                      ),
+                      ButtonSegment(
+                        value: 'circle',
+                        label: Text('Everyday Circle', style: TextStyle(fontSize: 12)),
+                        icon: Icon(Icons.groups_rounded, size: 16),
+                      ),
+                    ],
+                    selected: {groupType},
+                    onSelectionChanged: (sel) {
+                      if (sel.isNotEmpty) {
+                        setDialogState(() => groupType = sel.first);
                       }
                     },
-              child: Text(busy ? 'Creating...' : 'Create'),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    isCircle
+                        ? 'For office lunches, roommates, WiFi bills, OTT plans & recurring splits.'
+                        : 'For trips & events with per-head cost & completion archive.',
+                    style: const TextStyle(fontSize: 11, color: AppPalette.slate500),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: nameCtrl,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: InputDecoration(
+                      labelText: isCircle ? 'Circle Name (e.g. Office Food Time)' : 'Group Name',
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: currency,
+                    decoration: const InputDecoration(
+                      labelText: 'Currency',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'INR', child: Text('INR (₹)')),
+                      DropdownMenuItem(value: 'USD', child: Text('USD (\$)')),
+                      DropdownMenuItem(value: 'EUR', child: Text('EUR (€)')),
+                      DropdownMenuItem(value: 'GBP', child: Text('GBP (£)')),
+                      DropdownMenuItem(value: 'AED', child: Text('AED')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) currency = v;
+                    },
+                  ),
+                  if (err != null) ...[
+                    const SizedBox(height: 8),
+                    Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+                  ],
+                ],
+              ),
             ),
-          ],
-        ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: isCircle ? AppPalette.violet600 : AppPalette.emerald600,
+                ),
+                onPressed: busy
+                    ? null
+                    : () async {
+                        setDialogState(() {
+                          busy = true;
+                          err = null;
+                        });
+                        try {
+                          await ref.read(apiClientProvider).createGroup(
+                                name: nameCtrl.text.trim(),
+                                currency: currency,
+                                groupType: groupType,
+                              );
+                          await _refreshAll();
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        } catch (e) {
+                          setDialogState(() {
+                            busy = false;
+                            err = e.toString();
+                          });
+                        }
+                      },
+                child: Text(busy ? 'Creating...' : 'Create'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -253,6 +292,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   Future<void> _openEditProfileSheet(AppUser user) async {
     final nameCtrl = TextEditingController(text: user.name);
+    final upiCtrl = TextEditingController(text: user.upiId ?? '');
     String? avatarData = user.avatarData;
     Uint8List? previewBytes = user.avatarBytes;
     bool updateAvatar = false;
@@ -373,6 +413,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: upiCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: InputDecoration(
+                    labelText: 'Primary UPI ID (optional)',
+                    hintText: 'e.g. name@okicici',
+                    filled: true,
+                    fillColor: colors.inputFill,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide(color: colors.border),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide(color: colors.border),
+                    ),
+                  ),
+                ),
                 if (err != null) ...[
                   const SizedBox(height: 10),
                   Text(err!, style: TextStyle(color: colors.dangerText, fontSize: 12)),
@@ -383,8 +442,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       ? null
                       : () async {
                           final trimmed = nameCtrl.text.trim();
+                          final upiTrimmed = upiCtrl.text.trim();
                           if (trimmed.length < 2) {
                             setSheetState(() => err = 'Name must be at least 2 characters.');
+                            return;
+                          }
+                          if (upiTrimmed.isNotEmpty &&
+                              !RegExp(r'^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$')
+                                  .hasMatch(upiTrimmed)) {
+                            setSheetState(() =>
+                                err = 'Enter a valid UPI ID (e.g. name@okicici) or leave blank.');
                             return;
                           }
                           setSheetState(() {
@@ -396,6 +463,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   name: trimmed,
                                   avatarData: avatarData,
                                   updateAvatar: updateAvatar,
+                                  upiId: upiTrimmed,
+                                  updateUpi: true,
                                 );
                             ref.invalidate(groupsProvider);
                             ref.invalidate(summaryProvider);
@@ -493,6 +562,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               name: f.name,
               netCents: f.netCents,
               avatarBytes: f.avatarBytes,
+              upiId: f.upiId,
             ))
         .toList();
 
@@ -620,6 +690,259 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  Future<void> _postDueBill(RecurringBillItem bill) async {
+    try {
+      await ref.read(apiClientProvider).postRecurringBill(
+            groupId: bill.groupId,
+            billId: bill.id,
+          );
+      ref.invalidate(groupDetailProvider(bill.groupId));
+      await _refreshAll();
+      _showToast('Posted "${bill.description}"!');
+    } catch (e) {
+      _showToast(e.toString());
+    }
+  }
+
+  Future<void> _skipDueBill(RecurringBillItem bill) async {
+    try {
+      await ref.read(apiClientProvider).skipRecurringBill(
+            groupId: bill.groupId,
+            billId: bill.id,
+          );
+      ref.invalidate(groupDetailProvider(bill.groupId));
+      await _refreshAll();
+      _showToast('Skipped "${bill.description}" until next cycle.');
+    } catch (e) {
+      _showToast(e.toString());
+    }
+  }
+
+  Future<void> _openEditAndPostDueBill(
+    List<GroupSummary> groups,
+    AppUser? user,
+    RecurringBillItem bill,
+  ) async {
+    if (user == null) return;
+    final matching = groups.where((g) => g.id == bill.groupId).toList();
+    if (matching.isEmpty) return;
+    final posted = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => AddExpenseScreen(
+          groups: matching,
+          initialGroupId: bill.groupId,
+          currentUserId: user.id,
+          lockGroup: true,
+          prefillRecurringBill: bill,
+        ),
+      ),
+    );
+    if (posted == true) {
+      _showToast('Updated bill posted!');
+    }
+  }
+
+  Future<void> _openNotificationsSheet(
+    List<GroupSummary> groups,
+    OverallSummary? summary,
+    AppUser? user,
+  ) async {
+    final dueBills = summary?.dueRecurringBills ?? const <RecurringBillItem>[];
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final colors = AppColors.of(ctx);
+        return Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.82,
+          ),
+          padding: EdgeInsets.fromLTRB(20, 14, 20, MediaQuery.of(ctx).padding.bottom + 20),
+          decoration: BoxDecoration(
+            color: colors.card,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Notifications & Sync',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: colors.emeraldBg,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: colors.emeraldBorder),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.cloud_done_rounded, size: 18, color: colors.emeraldText),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'All balances are synced with cloud.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: colors.emeraldText,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'DUE RECURRING BILLS (${dueBills.length})',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.7,
+                    color: colors.textMuted,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (dueBills.isEmpty)
+                  Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: colors.cardAlt,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: colors.border),
+                    ),
+                    child: Text(
+                      'No recurring OTT, WiFi, or monthly bills are due right now.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: colors.textMuted),
+                    ),
+                  )
+                else
+                  for (final bill in dueBills) ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: colors.cardAlt,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: colors.amberBorder),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  bill.description,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: colors.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                formatCents(bill.amountCents, currency: bill.currency),
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                  color: colors.amberText,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            '${bill.groupName} • Paid by ${bill.paidByName} • Due ${bill.nextDueDate}',
+                            style: TextStyle(fontSize: 11, color: colors.textMuted),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton(
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    _skipDueBill(bill);
+                                  },
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(vertical: 8),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                  ),
+                                  child: const Text('Skip', style: TextStyle(fontSize: 12)),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: OutlinedButton(
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    _openEditAndPostDueBill(groups, user, bill);
+                                  },
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(vertical: 8),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                  ),
+                                  child: const Text('Edit Amount', style: TextStyle(fontSize: 12)),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: FilledButton(
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    _postDueBill(bill);
+                                  },
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: AppPalette.emerald600,
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(vertical: 8),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                  ),
+                                  child: const Text('Post', style: TextStyle(fontSize: 12)),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   // ---- TAB 0: DASHBOARD / HOME ----
   Widget _buildDashboardTab(
     AppUser? user,
@@ -710,9 +1033,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                     const SizedBox(width: 8),
                     InkWell(
-                      onTap: () => _showToast('All balances are synced with cloud.'),
+                      onTap: () => _openNotificationsSheet(groups, summary, user),
                       borderRadius: BorderRadius.circular(14),
                       child: Stack(
+                        clipBehavior: Clip.none,
                         children: [
                           Container(
                             width: 42,
@@ -726,17 +1050,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 color: colors.textSecondary),
                           ),
                           Positioned(
-                            top: 10,
-                            right: 10,
-                            child: Container(
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(
-                                color: AppPalette.emerald600,
-                                shape: BoxShape.circle,
-                                border: Border.all(color: colors.card, width: 1.5),
-                              ),
-                            ),
+                            top: (summary?.dueRecurringBills.isNotEmpty ?? false) ? -3 : 10,
+                            right: (summary?.dueRecurringBills.isNotEmpty ?? false) ? -3 : 10,
+                            child: (summary?.dueRecurringBills.isNotEmpty ?? false)
+                                ? Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: AppPalette.amber600,
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(color: colors.card, width: 1.5),
+                                    ),
+                                    child: Text(
+                                      '${summary!.dueRecurringBills.length}',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  )
+                                : Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: BoxDecoration(
+                                      color: AppPalette.emerald600,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(color: colors.card, width: 1.5),
+                                    ),
+                                  ),
                           ),
                         ],
                       ),
@@ -746,6 +1087,103 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ],
             ),
             const SizedBox(height: 20),
+
+            if (summary != null && summary.dueRecurringBills.isNotEmpty) ...[
+              Builder(builder: (_) {
+                final firstDue = summary.dueRecurringBills.first;
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 16),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: colors.amberBg,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: colors.amberBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.notifications_active_rounded,
+                              size: 18, color: colors.amberText),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              summary.dueRecurringBills.length == 1
+                                  ? 'Recurring Bill Due: ${firstDue.description}'
+                                  : '${summary.dueRecurringBills.length} Recurring Bills Due',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: colors.amberText,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            formatCents(firstDue.amountCents, currency: firstDue.currency),
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              color: colors.amberText,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${firstDue.groupName} • Due ${firstDue.nextDueDate}',
+                        style: TextStyle(fontSize: 11, color: colors.amberText),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          FilledButton(
+                            onPressed: () => _postDueBill(firstDue),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppPalette.amber600,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                              minimumSize: Size.zero,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            child: const Text('Post in 1 Tap',
+                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            onPressed: () => _openEditAndPostDueBill(groups, user, firstDue),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: colors.amberText,
+                              side: BorderSide(color: colors.amberBorder),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              minimumSize: Size.zero,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            child: const Text('Edit Amount',
+                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                          ),
+                          if (summary.dueRecurringBills.length > 1) ...[
+                            const Spacer(),
+                            TextButton(
+                              onPressed: () => _openNotificationsSheet(groups, summary, user),
+                              child: Text('View all',
+                                  style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: colors.amberText)),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
 
             // Overall Net Balance Card
             Container(
@@ -1111,8 +1549,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Widget _buildGroupCard(GroupSummary g, AppColors colors) {
-    final grad = groupGradientFor(g.id);
-    final emoji = groupEmojiFor(g.name, g.id);
+    final isCircle = g.isCircle;
+    final grad = isCircle
+        ? const [AppPalette.violet700, AppPalette.indigo600]
+        : groupGradientFor(g.id);
+    final emoji = isCircle ? '🔄' : groupEmojiFor(g.name, g.id);
     final bal = g.myNetCents;
 
     return InkWell(
@@ -1123,12 +1564,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       },
       borderRadius: BorderRadius.circular(24),
       child: Container(
-        width: 188,
+        width: 194,
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           color: colors.card,
           borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: colors.border),
+          border: Border.all(
+            color: isCircle ? colors.violetBorder : colors.border,
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1184,6 +1627,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (isCircle)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: colors.violetBg,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      'Circle',
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                        color: colors.violetText,
+                      ),
+                    ),
+                  ),
                 Text(
                   g.name,
                   maxLines: 1,
@@ -1195,7 +1655,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ),
                 Text(
-                  '${g.memberCount} members • ${g.inviteCode}',
+                  '${g.memberCount} members${g.recurringCount > 0 ? ' • ${g.recurringCount} recurring' : ' • ${g.inviteCode}'}',
                   style: TextStyle(
                     fontSize: 11,
                     color: colors.textMuted,
@@ -1875,7 +2335,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
-                            'XpenseSplit Cloud',
+                            (user?.upiId != null && user!.upiId!.isNotEmpty)
+                                ? 'UPI: ${user.upiId}'
+                                : 'Add Primary UPI ID in Edit',
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w700,
@@ -1958,7 +2420,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                           child: Row(
                             children: [
-                              Text(groupEmojiFor(st.groupName, st.groupId),
+                              Text(st.isCircle ? '🔄' : groupEmojiFor(st.groupName, st.groupId),
                                   style: const TextStyle(fontSize: 18)),
                               const SizedBox(width: 10),
                               Expanded(
@@ -1976,7 +2438,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                       ),
                                     ),
                                     Text(
-                                      'Trip total ${formatCents(st.totalGroupSpendCents, currency: st.currency)} • Avg ${formatCents(st.avgPerHeadCents, currency: st.currency)}/head (${st.memberCount})',
+                                      st.isCircle
+                                          ? 'Circle total ${formatCents(st.totalGroupSpendCents, currency: st.currency)} • ${st.memberCount} members'
+                                          : 'Trip total ${formatCents(st.totalGroupSpendCents, currency: st.currency)} • Avg ${formatCents(st.avgPerHeadCents, currency: st.currency)}/head (${st.memberCount})',
                                       style: TextStyle(fontSize: 11, color: colors.textMuted),
                                     ),
                                   ],

@@ -112,12 +112,19 @@ class ApiClient {
     required String email,
     required String password,
     required String otp,
+    String? upiId,
   }) async {
     final data = await _request(
       'POST',
       '/api/auth/register',
       authenticated: false,
-      body: {'name': name, 'email': email, 'password': password, 'otp': otp},
+      body: {
+        'name': name,
+        'email': email,
+        'password': password,
+        'otp': otp,
+        if (upiId != null && upiId.trim().isNotEmpty) 'upiId': upiId.trim(),
+      },
     );
     return (
       token: data['token'] as String,
@@ -150,10 +157,15 @@ class ApiClient {
     required String name,
     String? avatarData,
     bool updateAvatar = false,
+    String? upiId,
+    bool updateUpi = false,
   }) async {
     final body = <String, dynamic>{'name': name};
     if (updateAvatar) {
       body['avatarData'] = avatarData;
+    }
+    if (updateUpi) {
+      body['upiId'] = upiId;
     }
     final data = await _request('PUT', '/api/auth/me', body: body);
     return AppUser.fromJson(data['user'] as Map<String, dynamic>);
@@ -200,8 +212,16 @@ class ApiClient {
     return raw.map((e) => GroupSummary.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  Future<GroupSummary> createGroup({required String name, required String currency}) async {
-    final data = await _request('POST', '/api/groups', body: {'name': name, 'currency': currency});
+  Future<GroupSummary> createGroup({
+    required String name,
+    required String currency,
+    String groupType = 'trip',
+  }) async {
+    final data = await _request(
+      'POST',
+      '/api/groups',
+      body: {'name': name, 'currency': currency, 'groupType': groupType},
+    );
     return GroupSummary.fromJson(data['group'] as Map<String, dynamic>);
   }
 
@@ -235,6 +255,8 @@ class ApiClient {
     required String category,
     required String expenseDate,
     required List<Map<String, dynamic>> splits,
+    Map<String, dynamic>? recurring,
+    String? recurringBillId,
   }) async {
     await _request('POST', '/api/groups/$groupId/expenses', body: {
       'description': description,
@@ -244,7 +266,37 @@ class ApiClient {
       'category': category,
       'expenseDate': expenseDate,
       'splits': splits,
+      if (recurring != null) 'recurring': recurring,
+      if (recurringBillId != null) 'recurringBillId': recurringBillId,
     });
+  }
+
+  Future<void> postRecurringBill({
+    required String groupId,
+    required String billId,
+    int? amountCents,
+    String? description,
+    List<Map<String, dynamic>>? splits,
+  }) async {
+    await _request('POST', '/api/groups/$groupId/recurring/$billId/post', body: {
+      if (amountCents != null) 'amountCents': amountCents,
+      if (description != null) 'description': description,
+      if (splits != null) 'splits': splits,
+    });
+  }
+
+  Future<void> skipRecurringBill({
+    required String groupId,
+    required String billId,
+  }) async {
+    await _request('POST', '/api/groups/$groupId/recurring/$billId/skip');
+  }
+
+  Future<void> deleteRecurringBill({
+    required String groupId,
+    required String billId,
+  }) async {
+    await _request('DELETE', '/api/groups/$groupId/recurring/$billId');
   }
 
   Future<void> updateExpense({

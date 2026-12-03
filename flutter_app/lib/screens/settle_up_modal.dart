@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/models.dart';
 import '../state/app_providers.dart';
 import '../utils/split_utils.dart';
@@ -11,12 +13,14 @@ class SettleUpTarget {
   final String name;
   final int netCents; // > 0 => they owe you; < 0 => you owe them
   final Uint8List? avatarBytes;
+  final String? upiId;
 
   const SettleUpTarget({
     required this.userId,
     required this.name,
     required this.netCents,
     this.avatarBytes,
+    this.upiId,
   });
 
   String get shortName => name.trim().split(RegExp(r'\s+')).first;
@@ -89,6 +93,8 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
   late TextEditingController _amountCtrl;
   final _noteCtrl = TextEditingController();
   bool _saving = false;
+  bool _upiLaunched = false;
+  String? _upiNotice;
   String? _error;
 
   List<SettleUpTarget> _targetsForGroup(String groupId) {
@@ -110,6 +116,7 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
             name: m.name,
             netCents: 0,
             avatarBytes: m.avatarBytes,
+            upiId: m.upiId,
           ));
     }
     return filtered;
@@ -181,7 +188,61 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
       if (target.netCents.abs() > 0) {
         _amountCtrl.text = (target.netCents.abs() / 100.0).toStringAsFixed(2);
       }
+      _upiLaunched = false;
+      _upiNotice = null;
       _error = null;
+    });
+  }
+
+  Future<void> _copyUpiId(String upiId) async {
+    await Clipboard.setData(ClipboardData(text: upiId));
+    if (!mounted) return;
+    setState(() {
+      _upiNotice = 'Copied $upiId — paste in GPay or any UPI app, then tap Record Payment.';
+    });
+  }
+
+  Future<void> _launchUpiPayment(SettleUpTarget target, GroupSummary group) async {
+    final upiId = target.upiId?.trim() ?? '';
+    if (upiId.isEmpty) return;
+
+    final val = double.tryParse(_amountCtrl.text.trim()) ?? 0;
+    if (val <= 0) {
+      setState(() => _error = 'Enter a valid amount before opening UPI.');
+      return;
+    }
+
+    await Clipboard.setData(ClipboardData(text: upiId));
+
+    final uri = Uri(
+      scheme: 'upi',
+      host: 'pay',
+      queryParameters: {
+        'pa': upiId,
+        'pn': target.name,
+        'am': val.toStringAsFixed(2),
+        'cu': group.currency,
+        'tn': 'XpenseSplit - ${group.name}',
+      },
+    );
+
+    bool launched = false;
+    try {
+      launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      launched = false;
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _upiLaunched = true;
+      _error = null;
+      if (_noteCtrl.text.trim().isEmpty) {
+        _noteCtrl.text = 'Paid via UPI';
+      }
+      _upiNotice = launched
+          ? 'Completed payment in GPay / UPI? Tap Record Payment below (UPI ID also copied).'
+          : 'UPI ID $upiId copied! Open GPay / PhonePe to pay, then tap Record Payment below.';
     });
   }
 
@@ -536,6 +597,97 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                       ],
                     ),
                   ),
+                  if (!_isThirdPartyPair && _youPay && target != null) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: colors.cardAlt,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: colors.border),
+                      ),
+                      child: (target.upiId != null && target.upiId!.isNotEmpty)
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'PAY DIRECTLY VIA UPI',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w800,
+                                              letterSpacing: 0.7,
+                                              color: colors.textMuted,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            target.upiId!,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w700,
+                                              color: colors.textPrimary,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    TextButton.icon(
+                                      onPressed: _saving ? null : () => _copyUpiId(target.upiId!),
+                                      icon: const Icon(Icons.copy_rounded, size: 15),
+                                      label: const Text('Copy', style: TextStyle(fontSize: 12)),
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: colors.textSecondary,
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                OutlinedButton.icon(
+                                  onPressed: _saving
+                                      ? null
+                                      : () => _launchUpiPayment(target, selectedGroup),
+                                  icon: const Icon(Icons.account_balance_wallet_rounded, size: 18),
+                                  label: const Text(
+                                    'Pay via GPay / UPI App',
+                                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: AppPalette.emerald600,
+                                    side: const BorderSide(color: AppPalette.emerald600),
+                                    padding: const EdgeInsets.symmetric(vertical: 11),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                ),
+                                if (_upiNotice != null) ...[
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    _upiNotice!,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: _upiLaunched
+                                          ? colors.emeraldText
+                                          : colors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            )
+                          : Text(
+                              '${target.shortName} has not added a Primary UPI ID in their profile yet.',
+                              style: TextStyle(fontSize: 12, color: colors.textMuted),
+                            ),
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   Text(
                     'Apply to Group',

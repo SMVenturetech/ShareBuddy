@@ -32,6 +32,7 @@ export interface UserRow {
   email: string;
   password_hash: string;
   avatar_data?: string | null;
+  upi_id?: string | null;
   created_at: string;
 }
 
@@ -40,6 +41,7 @@ export interface PublicUser {
   name: string;
   email: string;
   avatarData?: string | null;
+  upiId?: string | null;
 }
 
 export interface GroupRow {
@@ -48,9 +50,28 @@ export interface GroupRow {
   currency: string;
   invite_code: string;
   created_by: string;
+  group_type?: string;
   status?: string;
   completed_at?: string | null;
   completed_by?: string | null;
+  created_at: string;
+}
+
+export interface RecurringBillRow {
+  id: string;
+  group_id: string;
+  description: string;
+  amount_cents: number;
+  paid_by: string;
+  split_type: 'equal' | 'exact' | 'percentage';
+  category: string;
+  frequency: 'weekly' | 'monthly';
+  schedule_rule: string;
+  next_due_date: string;
+  last_notified_date: string | null;
+  splits_json: string;
+  active: number;
+  created_by: string;
   created_at: string;
 }
 

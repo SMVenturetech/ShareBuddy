@@ -15,6 +15,7 @@ import {
   GroupRow,
   PasswordResetRow,
   PublicUser,
+  RecurringBillRow,
   SettlementRow,
   SignupVerificationRow,
   UserRow,
@@ -63,6 +64,142 @@ function escapeHtml(input: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function normalizeUpiId(raw?: string | null): { value: string | null; valid: boolean } {
+  const trimmed = (raw ?? '').trim().toLowerCase();
+  if (!trimmed) return { value: null, valid: true };
+  const valid = /^[a-z0-9._-]{2,}@[a-z0-9.-]{2,}$/.test(trimmed);
+  return { value: trimmed, valid };
+}
+
+function fmtDateYmd(y: number, m: number, d: number): string {
+  return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+function daysInUtcMonth(y: number, m: number): number {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+function isoWeekdayUtc(y: number, m: number, d: number): number {
+  const w = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return w === 0 ? 7 : w; // 1=Mon .. 7=Sun
+}
+
+function nthWeekdayOfMonthUtc(y: number, m: number, ordinal: number, weekday: number): string {
+  const firstWd = isoWeekdayUtc(y, m, 1);
+  const offset = (weekday - firstWd + 7) % 7;
+  const maxDay = daysInUtcMonth(y, m);
+  let day = 1 + offset + (Math.max(1, Math.min(4, ordinal)) - 1) * 7;
+  while (day > maxDay) day -= 7;
+  return fmtDateYmd(y, m, day);
+}
+
+function computeNextDueDate(
+  fromDateStr: string,
+  frequency: 'weekly' | 'monthly',
+  scheduleRule: string,
+  forceNextCycle = false
+): string {
+  const clean = /^\d{4}-\d{2}-\d{2}$/.test(fromDateStr)
+    ? fromDateStr
+    : new Date().toISOString().slice(0, 10);
+  const [y0, m0, d0] = clean.split('-').map((n) => parseInt(n, 10));
+
+  if (frequency === 'weekly') {
+    const targetWd = Math.max(1, Math.min(7, parseInt(scheduleRule.split(':')[1] || '1', 10) || 1));
+    const base = new Date(Date.UTC(y0, m0 - 1, d0));
+    if (forceNextCycle) base.setUTCDate(base.getUTCDate() + 7);
+    for (let step = 1; step <= 14; step++) {
+      const candidate = new Date(base.getTime());
+      if (!forceNextCycle || step > 1) {
+        candidate.setUTCDate(base.getUTCDate() + (forceNextCycle ? step - 1 : step));
+      }
+      const w = candidate.getUTCDay() === 0 ? 7 : candidate.getUTCDay();
+      if (w === targetWd) {
+        return candidate.toISOString().slice(0, 10);
+      }
+    }
+    base.setUTCDate(base.getUTCDate() + 7);
+    return base.toISOString().slice(0, 10);
+  }
+
+  // Monthly rule: monthly_day:5 or monthly_weekday:1:1
+  const parts = scheduleRule.split(':');
+  const candidateForMonth = (y: number, m: number): string => {
+    if (parts[0] === 'monthly_weekday') {
+      const ord = parseInt(parts[1] || '1', 10) || 1;
+      const wd = parseInt(parts[2] || '1', 10) || 1;
+      return nthWeekdayOfMonthUtc(y, m, ord, wd);
+    }
+    const dayNum = Math.max(1, Math.min(28, parseInt(parts[1] || String(d0), 10) || 1));
+    return fmtDateYmd(y, m, Math.min(dayNum, daysInUtcMonth(y, m)));
+  };
+
+  let nextM = forceNextCycle ? m0 + 1 : m0;
+  let nextY = y0;
+  if (nextM > 12) {
+    nextM = 1;
+    nextY += 1;
+  }
+  let cand = candidateForMonth(nextY, nextM);
+  if (cand <= clean) {
+    nextM += 1;
+    if (nextM > 12) {
+      nextM = 1;
+      nextY += 1;
+    }
+    cand = candidateForMonth(nextY, nextM);
+  }
+  return cand;
+}
+
+const WEEKDAY_NAMES = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const ORDINAL_NAMES = ['', '1st', '2nd', '3rd', '4th'];
+
+function describeScheduleRule(frequency: string, rule: string): string {
+  const parts = (rule || '').split(':');
+  if (frequency === 'weekly') {
+    const wd = parseInt(parts[1] || '1', 10) || 1;
+    return `Every ${WEEKDAY_NAMES[wd] || 'week'}`;
+  }
+  if (parts[0] === 'monthly_weekday') {
+    const ord = parseInt(parts[1] || '1', 10) || 1;
+    const wd = parseInt(parts[2] || '1', 10) || 1;
+    return `Every ${ORDINAL_NAMES[ord] || '1st'} ${WEEKDAY_NAMES[wd] || 'Monday'} of month`;
+  }
+  const day = parseInt(parts[1] || '1', 10) || 1;
+  return `Every ${day} of the month`;
+}
+
+async function sendResendEmail(
+  env: Env,
+  params: { to: string[]; subject: string; text: string; html: string }
+): Promise<{ ok: boolean; error?: string }> {
+  if (!env.RESEND_API_KEY) {
+    return {
+      ok: false,
+      error:
+        'Email service is not configured on the server yet. Add RESEND_API_KEY in GitHub Secrets and re-run Deploy Cloudflare Backend.',
+    };
+  }
+  const from = env.RESEND_FROM?.trim() || 'XpenseSplit <onboarding@resend.dev>';
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ from, ...params }),
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    return {
+      ok: false,
+      error: `Failed to send email (${res.status}). ${detail}`.trim(),
+    };
+  }
+  return { ok: true };
+}
+
 async function sendOtpEmail(
   env: Env,
   params: {
@@ -74,38 +211,12 @@ async function sendOtpEmail(
     ignoreNote: string;
   }
 ): Promise<{ ok: boolean; error?: string }> {
-  if (!env.RESEND_API_KEY) {
-    return {
-      ok: false,
-      error:
-        'Email verification service is not configured on the server yet. Add RESEND_API_KEY in GitHub Secrets and re-run Deploy Cloudflare Backend.',
-    };
-  }
-
-  const from = env.RESEND_FROM?.trim() || 'XpenseSplit <onboarding@resend.dev>';
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${env.RESEND_API_KEY}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from,
-      to: [params.toEmail],
-      subject: params.subject,
-      text: `Hi ${params.userName},\n\n${params.introText} ${params.otp}\n\nThis code expires in 15 minutes. ${params.ignoreNote}`,
-      html: `<p>Hi ${escapeHtml(params.userName)},</p><p>${escapeHtml(params.introText)}</p><p style="font-size:24px;font-weight:700;letter-spacing:4px;">${params.otp}</p><p>This code expires in 15 minutes. ${escapeHtml(params.ignoreNote)}</p>`,
-    }),
+  return sendResendEmail(env, {
+    to: [params.toEmail],
+    subject: params.subject,
+    text: `Hi ${params.userName},\n\n${params.introText} ${params.otp}\n\nThis code expires in 15 minutes. ${params.ignoreNote}`,
+    html: `<p>Hi ${escapeHtml(params.userName)},</p><p>${escapeHtml(params.introText)}</p><p style="font-size:24px;font-weight:700;letter-spacing:4px;">${params.otp}</p><p>This code expires in 15 minutes. ${escapeHtml(params.ignoreNote)}</p>`,
   });
-
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '');
-    return {
-      ok: false,
-      error: `Failed to send verification email (${res.status}). ${detail}`.trim(),
-    };
-  }
-  return { ok: true };
 }
 
 async function authenticate(request: Request, env: Env): Promise<PublicUser | null> {
@@ -118,7 +229,7 @@ async function authenticate(request: Request, env: Env): Promise<PublicUser | nu
   if (!payload) return null;
 
   const user = await env.DB.prepare(
-    "SELECT id, name, email, avatar_data AS avatarData FROM users WHERE id = ? AND password_hash != 'DELETED'"
+    "SELECT id, name, email, avatar_data AS avatarData, upi_id AS upiId FROM users WHERE id = ? AND password_hash != 'DELETED'"
   )
     .bind(payload.sub)
     .first<PublicUser>();
@@ -158,6 +269,8 @@ async function parseAndValidateExpense(
       category: string;
       expenseDate: string;
       splits: Array<{ userId: string; shareCents: number }>;
+      recurring?: { frequency: 'weekly' | 'monthly'; scheduleRule: string } | null;
+      recurringBillId?: string | null;
     }
 > {
   const body = await readBody<{
@@ -168,6 +281,8 @@ async function parseAndValidateExpense(
     category?: string;
     expenseDate?: string;
     splits?: Array<{ userId: string; shareCents: number }>;
+    recurring?: { frequency?: string; scheduleRule?: string } | null;
+    recurringBillId?: string | null;
   }>(request);
 
   const description = body?.description?.trim() ?? '';
@@ -210,6 +325,19 @@ async function parseAndValidateExpense(
     return { error: `Split shares (${splitSum}) must equal total amount (${amountCents}).` };
   }
 
+  let recurring: { frequency: 'weekly' | 'monthly'; scheduleRule: string } | null = null;
+  if (body?.recurring && body.recurring.frequency) {
+    const freq = body.recurring.frequency;
+    if (freq !== 'weekly' && freq !== 'monthly') {
+      return { error: 'Recurring frequency must be weekly or monthly.' };
+    }
+    const rule = (body.recurring.scheduleRule ?? '').trim();
+    if (!rule) {
+      return { error: 'Schedule rule is required for recurring bills.' };
+    }
+    recurring = { frequency: freq, scheduleRule: rule };
+  }
+
   return {
     description,
     amountCents,
@@ -218,6 +346,8 @@ async function parseAndValidateExpense(
     category,
     expenseDate,
     splits,
+    recurring,
+    recurringBillId: body?.recurringBillId?.trim() || null,
   };
 }
 
@@ -230,7 +360,7 @@ async function loadGroupDetails(db: D1Database, groupId: string) {
 
   const membersRes = await db
     .prepare(
-      `SELECT u.id, u.name, u.email, u.avatar_data AS avatarData
+      `SELECT u.id, u.name, u.email, u.avatar_data AS avatarData, u.upi_id AS upiId
        FROM group_members gm
        JOIN users u ON u.id = gm.user_id
        WHERE gm.group_id = ?
@@ -239,6 +369,16 @@ async function loadGroupDetails(db: D1Database, groupId: string) {
     .bind(groupId)
     .all<PublicUser>();
   const members = membersRes.results;
+
+  const recurringRes = await db
+    .prepare(
+      `SELECT * FROM recurring_bills
+       WHERE group_id = ? AND active = 1
+       ORDER BY next_due_date ASC, created_at DESC`
+    )
+    .bind(groupId)
+    .all<RecurringBillRow>();
+  const recurringRows = recurringRes.results;
 
   const expensesRes = await db
     .prepare(
@@ -311,6 +451,42 @@ async function loadGroupDetails(db: D1Database, groupId: string) {
     createdAt: s.created_at,
   }));
 
+  const todayYmd = new Date().toISOString().slice(0, 10);
+  const memberById = new Map(members.map((m) => [m.id, m]));
+  const recurringBills = recurringRows.map((r) => {
+    let parsedSplits: Array<{ userId: string; shareCents: number }> = [];
+    try {
+      parsedSplits = JSON.parse(r.splits_json) as Array<{ userId: string; shareCents: number }>;
+    } catch {
+      parsedSplits = [];
+    }
+    const payer = memberById.get(r.paid_by);
+    return {
+      id: r.id,
+      groupId: r.group_id,
+      groupName: group.name,
+      groupType: group.group_type || 'trip',
+      currency: group.currency,
+      description: r.description,
+      amountCents: r.amount_cents,
+      paidBy: r.paid_by,
+      paidByName: payer?.name ?? 'Member',
+      payerUpiId: payer?.upiId ?? null,
+      splitType: r.split_type,
+      category: r.category,
+      frequency: r.frequency,
+      scheduleRule: r.schedule_rule,
+      scheduleLabel: describeScheduleRule(r.frequency, r.schedule_rule),
+      nextDueDate: r.next_due_date,
+      isDue: r.next_due_date <= todayYmd,
+      splits: parsedSplits.map((sp) => ({
+        userId: sp.userId,
+        userName: memberNameById.get(sp.userId) ?? 'Unknown',
+        shareCents: sp.shareCents,
+      })),
+    };
+  });
+
   return {
     group: {
       id: group.id,
@@ -319,6 +495,7 @@ async function loadGroupDetails(db: D1Database, groupId: string) {
       inviteCode: group.invite_code,
       createdBy: group.created_by,
       createdByName: memberNameById.get(group.created_by) ?? 'Creator',
+      groupType: group.group_type || 'trip',
       status: group.status || 'active',
       completedAt: group.completed_at ?? null,
       completedBy: group.completed_by ?? null,
@@ -330,6 +507,7 @@ async function loadGroupDetails(db: D1Database, groupId: string) {
     settlements: enrichedSettlements,
     balances,
     simplifiedDebts,
+    recurringBills,
   };
 }
 
@@ -407,15 +585,20 @@ export default {
           email?: string;
           password?: string;
           otp?: string;
+          upiId?: string | null;
         }>(request);
         const name = body?.name?.trim() ?? '';
         const email = body?.email?.trim().toLowerCase() ?? '';
         const password = body?.password ?? '';
         const otp = body?.otp?.trim() ?? '';
+        const upi = normalizeUpiId(body?.upiId);
 
         if (name.length < 2) return errorJson('Name must be at least 2 characters.');
         if (!email.includes('@')) return errorJson('Please provide a valid email address.');
         if (password.length < 6) return errorJson('Password must be at least 6 characters.');
+        if (!upi.valid) {
+          return errorJson('Please enter a valid UPI ID (e.g. name@okicici) or leave it blank.');
+        }
         if (!/^\d{6}$/.test(otp)) {
           return errorJson('Please enter the 6-digit verification code sent to your email.');
         }
@@ -470,11 +653,11 @@ export default {
             verifyRow.id
           ),
           env.DB.prepare(
-            'INSERT INTO users (id, name, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?)'
-          ).bind(id, name, email, passwordHash, now),
+            'INSERT INTO users (id, name, email, password_hash, upi_id, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+          ).bind(id, name, email, passwordHash, upi.value, now),
         ]);
 
-        const user: PublicUser = { id, name, email, avatarData: null };
+        const user: PublicUser = { id, name, email, avatarData: null, upiId: upi.value };
         const token = await signJwt(user, env.JWT_SECRET);
         return json({ token, user }, 201);
       }
@@ -500,6 +683,7 @@ export default {
           name: userRow.name,
           email: userRow.email,
           avatarData: userRow.avatar_data ?? null,
+          upiId: userRow.upi_id ?? null,
         };
         const token = await signJwt(user, env.JWT_SECRET);
         return json({ token, user });
@@ -637,7 +821,11 @@ export default {
       }
 
       if (method === 'PUT' && path === '/api/auth/me') {
-        const body = await readBody<{ name?: string; avatarData?: string | null }>(request);
+        const body = await readBody<{
+          name?: string;
+          avatarData?: string | null;
+          upiId?: string | null;
+        }>(request);
         const name = body?.name?.trim() ?? currentUser.name;
         if (name.length < 2) {
           return errorJson('Name must be at least 2 characters.');
@@ -655,8 +843,17 @@ export default {
           }
         }
 
-        await env.DB.prepare('UPDATE users SET name = ?, avatar_data = ? WHERE id = ?')
-          .bind(name, avatarData, currentUser.id)
+        let upiId: string | null = currentUser.upiId ?? null;
+        if (body && 'upiId' in body) {
+          const parsed = normalizeUpiId(body.upiId);
+          if (!parsed.valid) {
+            return errorJson('Please enter a valid UPI ID (e.g. name@okicici) or leave blank.');
+          }
+          upiId = parsed.value;
+        }
+
+        await env.DB.prepare('UPDATE users SET name = ?, avatar_data = ?, upi_id = ? WHERE id = ?')
+          .bind(name, avatarData, upiId, currentUser.id)
           .run();
 
         const updated: PublicUser = {
@@ -664,6 +861,7 @@ export default {
           name,
           email: currentUser.email,
           avatarData,
+          upiId,
         };
         return json({ user: updated });
       }
@@ -758,11 +956,13 @@ export default {
               currency: g.currency,
               inviteCode: g.invite_code,
               createdBy: g.created_by,
+              groupType: g.group_type || 'trip',
               status: g.status || 'active',
               completedAt: g.completed_at ?? null,
               completedBy: g.completed_by ?? null,
               createdAt: g.created_at,
               memberCount: details?.members.length ?? 1,
+              recurringCount: details?.recurringBills.length ?? 0,
               myNetCents: myBalance,
               totalGroupSpendCents,
               myShareCents,
@@ -772,6 +972,7 @@ export default {
                 name: m.name,
                 email: m.email,
                 avatarData: m.avatarData ?? null,
+                upiId: m.upiId ?? null,
               })),
             };
           })
@@ -798,6 +999,7 @@ export default {
         const groupSpendStats: Array<{
           groupId: string;
           groupName: string;
+          groupType: string;
           currency: string;
           status: string;
           totalGroupSpendCents: number;
@@ -806,6 +1008,7 @@ export default {
           memberCount: number;
           avgPerHeadCents: number;
         }> = [];
+        const dueRecurringBills: Array<Record<string, unknown>> = [];
         const friendNetMap = new Map<
           string,
           {
@@ -813,6 +1016,7 @@ export default {
             name: string;
             email: string;
             avatarData: string | null;
+            upiId: string | null;
             netCents: number;
             currency: string;
             defaultGroupId: string;
@@ -857,6 +1061,7 @@ export default {
           groupSpendStats.push({
             groupId: g.id,
             groupName: g.name,
+            groupType: g.group_type || 'trip',
             currency: g.currency,
             status: g.status || 'active',
             totalGroupSpendCents: groupTotal,
@@ -866,6 +1071,14 @@ export default {
             avgPerHeadCents: Math.round(groupTotal / memberCount),
           });
 
+          if ((g.status || 'active') !== 'completed') {
+            for (const rb of details.recurringBills) {
+              if (rb.isDue) {
+                dueRecurringBills.push(rb);
+              }
+            }
+          }
+
           for (const m of details.members) {
             if (m.id === currentUser.id) continue;
             if (!friendNetMap.has(m.id)) {
@@ -874,6 +1087,7 @@ export default {
                 name: m.name,
                 email: m.email,
                 avatarData: m.avatarData ?? null,
+                upiId: m.upiId ?? null,
                 netCents: 0,
                 currency: g.currency,
                 defaultGroupId: g.id,
@@ -953,6 +1167,9 @@ export default {
         }
 
         recentActivity.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        dueRecurringBills.sort((a, b) =>
+          String(a.nextDueDate ?? '').localeCompare(String(b.nextDueDate ?? ''))
+        );
 
         return json({
           totalOwedToYouCents,
@@ -961,6 +1178,7 @@ export default {
           totalMySpentCents,
           totalMyPaidCents,
           groupSpendStats,
+          dueRecurringBills,
           currencyTotals: Object.fromEntries(perCurrency.entries()),
           friendBalances: Array.from(friendNetMap.values()),
           recentActivity: recentActivity.slice(0, 200),
@@ -968,9 +1186,14 @@ export default {
       }
 
       if (method === 'POST' && path === '/api/groups') {
-        const body = await readBody<{ name?: string; currency?: string }>(request);
+        const body = await readBody<{
+          name?: string;
+          currency?: string;
+          groupType?: string;
+        }>(request);
         const name = body?.name?.trim() ?? '';
         const currency = (body?.currency?.trim().toUpperCase() || 'INR').slice(0, 5);
+        const groupType = body?.groupType === 'circle' ? 'circle' : 'trip';
 
         if (name.length < 2) return errorJson('Group name must be at least 2 characters.');
 
@@ -980,8 +1203,8 @@ export default {
 
         await env.DB.batch([
           env.DB.prepare(
-            'INSERT INTO groups (id, name, currency, invite_code, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-          ).bind(groupId, name, currency, inviteCode, currentUser.id, now),
+            'INSERT INTO groups (id, name, currency, invite_code, created_by, group_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+          ).bind(groupId, name, currency, inviteCode, currentUser.id, groupType, now),
           env.DB.prepare(
             'INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)'
           ).bind(groupId, currentUser.id, now),
@@ -995,6 +1218,7 @@ export default {
               currency,
               inviteCode,
               createdBy: currentUser.id,
+              groupType,
               createdAt: now,
               memberCount: 1,
               myNetCents: 0,
@@ -1099,7 +1323,7 @@ export default {
         if (!email) return errorJson('Member email is required.');
 
         const userToAdd = await env.DB.prepare(
-          "SELECT id, name, email, avatar_data AS avatarData FROM users WHERE email = ? AND password_hash != 'DELETED'"
+          "SELECT id, name, email, avatar_data AS avatarData, upi_id AS upiId FROM users WHERE email = ? AND password_hash != 'DELETED'"
         )
           .bind(email)
           .first<PublicUser>();
@@ -1167,8 +1391,73 @@ export default {
           ),
         ];
 
+        let recurringBillId: string | null = null;
+        if (validated.recurring) {
+          recurringBillId = crypto.randomUUID();
+          const nextDueDate = computeNextDueDate(
+            validated.expenseDate,
+            validated.recurring.frequency,
+            validated.recurring.scheduleRule,
+            true
+          );
+          statements.push(
+            env.DB.prepare(
+              `INSERT INTO recurring_bills
+               (id, group_id, description, amount_cents, paid_by, split_type, category, frequency, schedule_rule, next_due_date, last_notified_date, splits_json, active, created_by, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 1, ?, ?)`
+            ).bind(
+              recurringBillId,
+              groupId,
+              validated.description,
+              validated.amountCents,
+              validated.paidBy,
+              validated.splitType,
+              validated.category,
+              validated.recurring.frequency,
+              validated.recurring.scheduleRule,
+              nextDueDate,
+              JSON.stringify(validated.splits),
+              currentUser.id,
+              now
+            )
+          );
+        }
+
+        if (validated.recurringBillId) {
+          const prevBill = await env.DB.prepare(
+            'SELECT * FROM recurring_bills WHERE id = ? AND group_id = ? AND active = 1'
+          )
+            .bind(validated.recurringBillId, groupId)
+            .first<RecurringBillRow>();
+          if (prevBill) {
+            const advancedDue = computeNextDueDate(
+              prevBill.next_due_date,
+              prevBill.frequency,
+              prevBill.schedule_rule,
+              true
+            );
+            statements.push(
+              env.DB.prepare(
+                `UPDATE recurring_bills
+                 SET description = ?, amount_cents = ?, paid_by = ?, split_type = ?, category = ?, splits_json = ?, next_due_date = ?, last_notified_date = NULL
+                 WHERE id = ? AND group_id = ?`
+              ).bind(
+                validated.description,
+                validated.amountCents,
+                validated.paidBy,
+                validated.splitType,
+                validated.category,
+                JSON.stringify(validated.splits),
+                advancedDue,
+                prevBill.id,
+                groupId
+              )
+            );
+          }
+        }
+
         await env.DB.batch(statements);
-        return json({ expenseId }, 201);
+        return json({ expenseId, recurringBillId }, 201);
       }
 
       const expenseItemMatch = path.match(/^\/api\/groups\/([^/]+)\/expenses\/([^/]+)$/);
@@ -1292,10 +1581,176 @@ export default {
         return json({ settlementId }, 201);
       }
 
+      const recPostMatch = path.match(/^\/api\/groups\/([^/]+)\/recurring\/([^/]+)\/post$/);
+      if (recPostMatch && method === 'POST') {
+        const [, groupId, billId] = recPostMatch;
+        const access = await getGroupAccess(env.DB, groupId, currentUser.id);
+        if (!access || !access.isMember) {
+          return errorJson('You do not have access to this group.', 403);
+        }
+        if (access.group.status === 'completed') {
+          return errorJson('This group is completed.', 403);
+        }
+        const bill = await env.DB.prepare(
+          'SELECT * FROM recurring_bills WHERE id = ? AND group_id = ? AND active = 1'
+        )
+          .bind(billId, groupId)
+          .first<RecurringBillRow>();
+        if (!bill) return errorJson('Recurring bill not found.', 404);
+
+        const body = await readBody<{
+          description?: string;
+          amountCents?: number;
+          splits?: Array<{ userId: string; shareCents: number }>;
+        }>(request);
+
+        let splits: Array<{ userId: string; shareCents: number }> = [];
+        try {
+          splits = body?.splits ?? (JSON.parse(bill.splits_json) as Array<{ userId: string; shareCents: number }>);
+        } catch {
+          splits = [];
+        }
+        const description = body?.description?.trim() || bill.description;
+        const amountCents = body?.amountCents ? Math.round(body.amountCents) : bill.amount_cents;
+        if (amountCents <= 0 || splits.length === 0) {
+          return errorJson('Invalid amount or split configuration.');
+        }
+        const splitSum = splits.reduce((acc, s) => acc + s.shareCents, 0);
+        if (splitSum !== amountCents) {
+          return errorJson('Split shares must equal total amount.');
+        }
+
+        const expenseId = crypto.randomUUID();
+        const today = new Date().toISOString().slice(0, 10);
+        const now = new Date().toISOString();
+        const nextDue = computeNextDueDate(bill.next_due_date, bill.frequency, bill.schedule_rule, true);
+
+        await env.DB.batch([
+          env.DB.prepare(
+            `INSERT INTO expenses
+             (id, group_id, description, amount_cents, paid_by, split_type, category, created_by, expense_date, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).bind(
+            expenseId,
+            groupId,
+            description,
+            amountCents,
+            bill.paid_by,
+            bill.split_type,
+            bill.category,
+            currentUser.id,
+            today,
+            now
+          ),
+          ...splits.map((s) =>
+            env.DB.prepare(
+              'INSERT INTO expense_splits (id, expense_id, user_id, share_cents) VALUES (?, ?, ?, ?)'
+            ).bind(crypto.randomUUID(), expenseId, s.userId, s.shareCents)
+          ),
+          env.DB.prepare(
+            'UPDATE recurring_bills SET amount_cents = ?, description = ?, splits_json = ?, next_due_date = ?, last_notified_date = NULL WHERE id = ?'
+          ).bind(amountCents, description, JSON.stringify(splits), nextDue, bill.id),
+        ]);
+
+        return json({ expenseId, nextDueDate: nextDue }, 201);
+      }
+
+      const recSkipMatch = path.match(/^\/api\/groups\/([^/]+)\/recurring\/([^/]+)\/skip$/);
+      if (recSkipMatch && method === 'POST') {
+        const [, groupId, billId] = recSkipMatch;
+        const access = await getGroupAccess(env.DB, groupId, currentUser.id);
+        if (!access || !access.isMember) {
+          return errorJson('You do not have access to this group.', 403);
+        }
+        const bill = await env.DB.prepare(
+          'SELECT * FROM recurring_bills WHERE id = ? AND group_id = ? AND active = 1'
+        )
+          .bind(billId, groupId)
+          .first<RecurringBillRow>();
+        if (!bill) return errorJson('Recurring bill not found.', 404);
+
+        const nextDue = computeNextDueDate(bill.next_due_date, bill.frequency, bill.schedule_rule, true);
+        await env.DB.prepare(
+          'UPDATE recurring_bills SET next_due_date = ?, last_notified_date = NULL WHERE id = ?'
+        )
+          .bind(nextDue, bill.id)
+          .run();
+        return json({ nextDueDate: nextDue });
+      }
+
+      const recItemMatch = path.match(/^\/api\/groups\/([^/]+)\/recurring\/([^/]+)$/);
+      if (recItemMatch && method === 'DELETE') {
+        const [, groupId, billId] = recItemMatch;
+        const access = await getGroupAccess(env.DB, groupId, currentUser.id);
+        if (!access || !access.isMember) {
+          return errorJson('You do not have access to this group.', 403);
+        }
+        await env.DB.prepare(
+          'UPDATE recurring_bills SET active = 0 WHERE id = ? AND group_id = ?'
+        )
+          .bind(billId, groupId)
+          .run();
+        return json({ deleted: true });
+      }
+
       return errorJson('Route not found.', 404);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Internal server error';
       return errorJson(message, 500);
+    }
+  },
+
+  async scheduled(_event: ScheduledEvent, env: Env): Promise<void> {
+    if (!env.RESEND_API_KEY) return;
+    const today = new Date().toISOString().slice(0, 10);
+    const dueBills = await env.DB.prepare(
+      `SELECT rb.*, g.name AS group_name, g.currency AS group_currency, g.status AS group_status
+       FROM recurring_bills rb
+       JOIN groups g ON g.id = rb.group_id
+       WHERE rb.active = 1
+         AND COALESCE(g.status, 'active') != 'completed'
+         AND rb.next_due_date <= ?
+         AND (rb.last_notified_date IS NULL OR rb.last_notified_date < rb.next_due_date)`
+    )
+      .bind(today)
+      .all<RecurringBillRow & { group_name: string; group_currency: string }>();
+
+    for (const bill of dueBills.results) {
+      let splits: Array<{ userId: string; shareCents: number }> = [];
+      try {
+        splits = JSON.parse(bill.splits_json) as Array<{ userId: string; shareCents: number }>;
+      } catch {
+        splits = [];
+      }
+      const userIds = Array.from(new Set([bill.paid_by, ...splits.filter((s) => s.shareCents > 0).map((s) => s.userId)]));
+      if (userIds.length === 0) continue;
+
+      const placeholders = userIds.map(() => '?').join(', ');
+      const usersRes = await env.DB.prepare(
+        `SELECT id, name, email, upi_id AS upiId FROM users WHERE id IN (${placeholders}) AND password_hash != 'DELETED'`
+      )
+        .bind(...userIds)
+        .all<PublicUser>();
+
+      const payer = usersRes.results.find((u) => u.id === bill.paid_by);
+      const amtStr = (bill.amount_cents / 100).toFixed(2);
+      const sym = bill.group_currency === 'INR' ? '₹' : `${bill.group_currency} `;
+      const emails = usersRes.results.map((u) => u.email).filter((e) => e.includes('@'));
+      if (emails.length === 0) continue;
+
+      const upiLine = payer?.upiId ? `\nPay via UPI (${payer.name}): ${payer.upiId}` : '';
+      const sent = await sendResendEmail(env, {
+        to: emails,
+        subject: `Due Reminder: ${bill.description} (${sym}${amtStr}) in ${bill.group_name}`,
+        text: `Hi team,\n\nYour recurring bill "${bill.description}" (${sym}${amtStr}) in "${bill.group_name}" is due (${bill.next_due_date}).\nPaid by: ${payer?.name || 'Member'}${upiLine}\n\nOpen XpenseSplit to confirm & Post in 1 tap (or edit the amount if the subscription rate changed).`,
+        html: `<p>Hi team,</p><p>Your recurring bill <strong>${escapeHtml(bill.description)}</strong> (<strong>${sym}${amtStr}</strong>) in <strong>${escapeHtml(bill.group_name)}</strong> is due (<strong>${escapeHtml(bill.next_due_date)}</strong>).</p><p>Paid by: <strong>${escapeHtml(payer?.name || 'Member')}</strong>${payer?.upiId ? `<br/>UPI ID: <strong>${escapeHtml(payer.upiId)}</strong>` : ''}</p><p>Open <strong>XpenseSplit</strong> to confirm &amp; Post in 1 tap (or edit the amount if your plan rate changed).</p>`,
+      });
+
+      if (sent.ok) {
+        await env.DB.prepare('UPDATE recurring_bills SET last_notified_date = ? WHERE id = ?')
+          .bind(bill.next_due_date, bill.id)
+          .run();
+      }
     }
   },
 };

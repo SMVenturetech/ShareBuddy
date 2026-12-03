@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   avatar_data TEXT,
+  upi_id TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -16,6 +17,7 @@ CREATE TABLE IF NOT EXISTS groups (
   currency TEXT NOT NULL DEFAULT 'INR',
   invite_code TEXT NOT NULL UNIQUE,
   created_by TEXT NOT NULL REFERENCES users(id),
+  group_type TEXT NOT NULL DEFAULT 'trip',
   status TEXT NOT NULL DEFAULT 'active',
   completed_at TEXT,
   completed_by TEXT,
@@ -89,3 +91,24 @@ CREATE TABLE IF NOT EXISTS signup_verifications (
 );
 
 CREATE INDEX IF NOT EXISTS idx_signup_verifications_email ON signup_verifications(email);
+
+CREATE TABLE IF NOT EXISTS recurring_bills (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  description TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL,
+  paid_by TEXT NOT NULL REFERENCES users(id),
+  split_type TEXT NOT NULL CHECK(split_type IN ('equal', 'exact', 'percentage')),
+  category TEXT NOT NULL DEFAULT 'OTT',
+  frequency TEXT NOT NULL CHECK(frequency IN ('weekly', 'monthly')),
+  schedule_rule TEXT NOT NULL,
+  next_due_date TEXT NOT NULL,
+  last_notified_date TEXT,
+  splits_json TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_recurring_bills_group ON recurring_bills(group_id);
+CREATE INDEX IF NOT EXISTS idx_recurring_bills_due ON recurring_bills(active, next_due_date);
