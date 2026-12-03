@@ -322,6 +322,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
       (g) => g.id == _groupId,
       orElse: () => widget.groups.first,
     );
+    final colors = AppColors.of(context);
     final isCircle = activeDetail?.group.isCircle ?? selectedGroup.isCircle;
     final accentColor = isCircle ? AppPalette.violet600 : AppPalette.emerald600;
     final accentBg = isCircle ? colors.violetBg : colors.emeraldBg;
