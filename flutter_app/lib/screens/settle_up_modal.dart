@@ -97,27 +97,52 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
   String? _upiNotice;
   String? _error;
 
-  List<SettleUpTarget> _targetsForGroup(String groupId) {
+  int _expectedCentsForDirection(SettleUpTarget target, bool youPay) {
+    if (youPay) {
+      return target.netCents < 0 ? -target.netCents : 0;
+    }
+    return target.netCents > 0 ? target.netCents : 0;
+  }
+
+  List<SettleUpTarget> _targetsForGroup(String groupId, [GroupDetail? liveDetail]) {
     final group = widget.groups.firstWhere(
       (g) => g.id == groupId,
       orElse: () => widget.groups.first,
     );
-    if (group.members.isEmpty) {
+    final members = (liveDetail != null && liveDetail.group.id == groupId)
+        ? liveDetail.members
+        : group.members;
+
+    Map<String, int>? groupNetByFriend;
+    if (liveDetail != null && liveDetail.group.id == groupId) {
+      groupNetByFriend = {};
+      for (final d in liveDetail.simplifiedDebts) {
+        if (d.toUserId == widget.currentUserId) {
+          groupNetByFriend[d.fromUserId] = (groupNetByFriend[d.fromUserId] ?? 0) + d.amountCents;
+        } else if (d.fromUserId == widget.currentUserId) {
+          groupNetByFriend[d.toUserId] = (groupNetByFriend[d.toUserId] ?? 0) - d.amountCents;
+        }
+      }
+    }
+
+    if (members.isEmpty) {
       return widget.targets;
     }
     final targetById = {for (final t in widget.targets) t.userId: t};
     final filtered = <SettleUpTarget>[];
-    for (final m in group.members) {
+    for (final m in members) {
       if (m.id == widget.currentUserId) continue;
       final existing = targetById[m.id];
-      filtered.add(existing ??
-          SettleUpTarget(
-            userId: m.id,
-            name: m.name,
-            netCents: 0,
-            avatarBytes: m.avatarBytes,
-            upiId: m.upiId,
-          ));
+      final netCents = groupNetByFriend != null
+          ? (groupNetByFriend[m.id] ?? 0)
+          : (existing?.netCents ?? 0);
+      filtered.add(SettleUpTarget(
+        userId: m.id,
+        name: m.name,
+        netCents: netCents,
+        avatarBytes: existing?.avatarBytes ?? m.avatarBytes,
+        upiId: existing?.upiId ?? m.upiId,
+      ));
     }
     return filtered;
   }
@@ -146,7 +171,8 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
     _fromUserId = widget.initialFromUserId;
     _toUserId = widget.initialToUserId;
 
-    final scopedTargets = _targetsForGroup(_groupId);
+    final initialDetail = ref.read(groupDetailProvider(_groupId)).valueOrNull;
+    final scopedTargets = _targetsForGroup(_groupId, initialDetail);
     if (scopedTargets.isEmpty) {
       _selectedUserId = '';
       _youPay = true;
@@ -167,10 +193,12 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
     );
     _selectedUserId = defaultTarget.userId;
     _youPay = defaultTarget.netCents < 0;
-    final initialCents = widget.suggestedCents ??
-        (defaultTarget.netCents.abs() > 0 ? defaultTarget.netCents.abs() : 0);
+    final expected = _expectedCentsForDirection(defaultTarget, _youPay);
+    final initialCents = (widget.suggestedCents != null && widget.initialTargetUserId != null)
+        ? widget.suggestedCents!
+        : expected;
     _amountCtrl = TextEditingController(
-      text: initialCents > 0 ? (initialCents / 100.0).toStringAsFixed(2) : '',
+      text: initialCents > 0 ? (initialCents / 100.0).toStringAsFixed(2) : '0.00',
     );
   }
 
@@ -185,9 +213,19 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
     setState(() {
       _selectedUserId = target.userId;
       _youPay = target.netCents < 0;
-      if (target.netCents.abs() > 0) {
-        _amountCtrl.text = (target.netCents.abs() / 100.0).toStringAsFixed(2);
-      }
+      final cents = _expectedCentsForDirection(target, _youPay);
+      _amountCtrl.text = cents > 0 ? (cents / 100.0).toStringAsFixed(2) : '0.00';
+      _upiLaunched = false;
+      _upiNotice = null;
+      _error = null;
+    });
+  }
+
+  void _setDirection(SettleUpTarget target, bool youPay) {
+    setState(() {
+      _youPay = youPay;
+      final cents = _expectedCentsForDirection(target, youPay);
+      _amountCtrl.text = cents > 0 ? (cents / 100.0).toStringAsFixed(2) : '0.00';
       _upiLaunched = false;
       _upiNotice = null;
       _error = null;
@@ -295,7 +333,8 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final visibleTargets = _targetsForGroup(_groupId);
+    final liveDetail = ref.watch(groupDetailProvider(_groupId)).valueOrNull;
+    final visibleTargets = _targetsForGroup(_groupId, liveDetail);
     final selectedGroup = widget.groups.firstWhere(
       (g) => g.id == _groupId,
       orElse: () => widget.groups.first,
@@ -527,14 +566,14 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                               child: _DirectionPill(
                                 label: 'You paid ${target!.shortName}',
                                 active: _youPay,
-                                onTap: () => setState(() => _youPay = true),
+                                onTap: () => _setDirection(target, true),
                               ),
                             ),
                             Expanded(
                               child: _DirectionPill(
                                 label: '${target.shortName} paid you',
                                 active: !_youPay,
-                                onTap: () => setState(() => _youPay = false),
+                                onTap: () => _setDirection(target, false),
                               ),
                             ),
                           ],
@@ -594,6 +633,21 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                             ),
                           ],
                         ),
+                        if (!_isThirdPartyPair && target != null) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            target.netCents > 0
+                                ? '${target.shortName} owes you $sym${(target.netCents / 100.0).toStringAsFixed(2)}'
+                                : target.netCents < 0
+                                    ? 'You owe ${target.shortName} $sym${(target.netCents.abs() / 100.0).toStringAsFixed(2)}'
+                                    : 'Even with ${target.shortName}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: colors.emeraldText.withOpacity(0.85),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -721,22 +775,30 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                         .toList(),
                     onChanged: (v) {
                       if (v == null || v == _groupId) return;
-                      final nextTargets = _targetsForGroup(v);
+                      final nextDetail = ref.read(groupDetailProvider(v)).valueOrNull;
+                      final nextTargets = _targetsForGroup(v, nextDetail);
                       setState(() {
                         _groupId = v;
                         _error = null;
+                        _upiLaunched = false;
+                        _upiNotice = null;
                         if (nextTargets.isEmpty) {
                           _selectedUserId = '';
-                        } else if (!nextTargets.any((t) => t.userId == _selectedUserId)) {
+                          _amountCtrl.text = '0.00';
+                        } else {
                           final picked = nextTargets.firstWhere(
-                            (t) => t.netCents.abs() > 0,
-                            orElse: () => nextTargets.first,
+                            (t) => t.userId == _selectedUserId,
+                            orElse: () => nextTargets.firstWhere(
+                              (t) => t.netCents.abs() > 0,
+                              orElse: () => nextTargets.first,
+                            ),
                           );
                           _selectedUserId = picked.userId;
                           _youPay = picked.netCents < 0;
-                          if (picked.netCents.abs() > 0 && widget.suggestedCents == null) {
-                            _amountCtrl.text = (picked.netCents.abs() / 100.0).toStringAsFixed(2);
-                          }
+                          final expected = _expectedCentsForDirection(picked, _youPay);
+                          _amountCtrl.text = expected > 0
+                              ? (expected / 100.0).toStringAsFixed(2)
+                              : '0.00';
                         }
                       });
                     },

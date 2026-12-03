@@ -787,7 +787,6 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                                     : () => _openSettleSheet(
                                           detail,
                                           currentUser.id,
-                                          suggestedCents: myNet.abs() > 0 ? myNet.abs() : null,
                                         ),
                                 style: FilledButton.styleFrom(
                                   backgroundColor: Colors.white,

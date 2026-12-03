@@ -42,6 +42,8 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
   String _recurringFreq = 'none'; // 'none' | 'weekly' | 'monthly'
   String _monthlyMode = 'day'; // 'day' | 'weekday'
   int _monthlyDay = DateTime.now().day.clamp(1, 28);
+  late final TextEditingController _monthlyDayCtrl =
+      TextEditingController(text: '${DateTime.now().day.clamp(1, 28)}');
   int _monthlyOrdinal = 1; // 1st..4th
   int _recurringWeekday = DateTime.now().weekday; // 1=Mon..7=Sun
 
@@ -83,6 +85,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
   void dispose() {
     _descCtrl.dispose();
     _amountCtrl.dispose();
+    _monthlyDayCtrl.dispose();
     for (final c in _exactCtrls.values) {
       c.dispose();
     }
@@ -975,29 +978,36 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                             ),
                             const SizedBox(height: 8),
                             if (_monthlyMode == 'day')
-                              DropdownButtonFormField<int>(
-                                value: _monthlyDay,
+                              TextField(
+                                controller: _monthlyDayCtrl,
+                                keyboardType: TextInputType.number,
+                                maxLength: 2,
+                                onChanged: (raw) {
+                                  final parsed = int.tryParse(raw.trim());
+                                  setState(() {
+                                    _monthlyDay = (parsed ?? _monthlyDay).clamp(1, 28);
+                                  });
+                                },
                                 decoration: InputDecoration(
-                                  labelText: 'Post reminder on day of month',
+                                  labelText: 'Day of month (1–28)',
+                                  hintText: 'e.g. 5 for every 5th',
+                                  counterText: '',
+                                  helperText:
+                                      'Posts reminder on the ${ordinalDaySuffix(_monthlyDay)} of every month',
+                                  prefixIcon: const Icon(Icons.calendar_today_rounded, size: 18),
                                   filled: true,
                                   fillColor: colors.inputFill,
                                   contentPadding:
-                                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                                   border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(14),
                                     borderSide: BorderSide(color: colors.border),
                                   ),
-                                ),
-                                items: List.generate(
-                                  28,
-                                  (i) => DropdownMenuItem(
-                                    value: i + 1,
-                                    child: Text('Every ${ordinalDaySuffix(i + 1)} of the month'),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                    borderSide: BorderSide(color: colors.border),
                                   ),
                                 ),
-                                onChanged: (v) {
-                                  if (v != null) setState(() => _monthlyDay = v);
-                                },
                               )
                             else
                               Row(

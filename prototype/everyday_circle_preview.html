@@ -781,6 +781,46 @@
       showToast(`${u.name} added to ${g.name}!`);
     };
 
+    function pairwiseNetInGroup(groupId, targetId) {
+      const me = state.user.id;
+      const { debts } = computeGroupBalances(groupId);
+      let net = 0;
+      for (const d of debts) {
+        if (d.fromUserId === targetId && d.toUserId === me) net += d.amountCents;
+        if (d.fromUserId === me && d.toUserId === targetId) net -= d.amountCents;
+      }
+      return net;
+    }
+
+    function expectedSettleCents(groupId, targetId, youPay) {
+      const net = pairwiseNetInGroup(groupId, targetId);
+      if (youPay) return net < 0 ? Math.abs(net) : 0;
+      return net > 0 ? net : 0;
+    }
+
+    window.setSettleTarget = (targetId) => {
+      const m = state.modal;
+      if (!m || m.type !== 'settleUp') return;
+      const net = pairwiseNetInGroup(m.groupId, targetId);
+      const youPay = net < 0;
+      const cents = expectedSettleCents(m.groupId, targetId, youPay);
+      m.targetId = targetId;
+      m.youPay = youPay;
+      m.amount = (cents / 100).toFixed(2);
+      m.gpayLaunched = false;
+      render();
+    };
+
+    window.setSettleDirection = (youPay) => {
+      const m = state.modal;
+      if (!m || m.type !== 'settleUp') return;
+      m.youPay = youPay;
+      const cents = expectedSettleCents(m.groupId, m.targetId, youPay);
+      m.amount = (cents / 100).toFixed(2);
+      m.gpayLaunched = false;
+      render();
+    };
+
     window.openSettleModal = (groupId = null, targetUserId = null, suggestedCents = null) => {
       const active = state.groups.filter(g => g.status !== 'completed' && g.memberIds.length > 1);
       if (!active.length) return showToast('No active groups with members to settle.');
@@ -788,15 +828,18 @@
       if (!g && targetUserId) g = active.find(x => x.memberIds.includes(targetUserId));
       if (!g) g = active[0];
       const members = g.memberIds.filter(id => id !== state.user.id);
-      const { netByUser } = computeGroupBalances(g.id);
-      const picked = targetUserId && members.includes(targetUserId) ? targetUserId : members[0];
-      const myNetWithGroup = netByUser[state.user.id] || 0;
-      const amt = suggestedCents || Math.abs(netByUser[picked] || myNetWithGroup || 25000);
+      const picked = targetUserId && members.includes(targetUserId)
+        ? targetUserId
+        : (members.find(id => pairwiseNetInGroup(g.id, id) !== 0) || members[0]);
+      const net = pairwiseNetInGroup(g.id, picked);
+      const youPay = net < 0;
+      const expected = expectedSettleCents(g.id, picked, youPay);
+      const amt = (suggestedCents != null && targetUserId != null) ? suggestedCents : expected;
       state.modal = {
         type: 'settleUp',
         groupId: g.id,
         targetId: picked,
-        youPay: (netByUser[picked] || 0) > 0 || (myNetWithGroup < 0),
+        youPay,
         amount: (amt / 100).toFixed(2),
         gpayLaunched: false
       };
@@ -1426,6 +1469,13 @@
         const g = state.groups.find(x => x.id === m.groupId);
         const members = g.memberIds.filter(id => id !== state.user.id);
         const target = userById(m.targetId);
+        const targetFirst = target.name.split(' ')[0];
+        const pairNet = pairwiseNetInGroup(g.id, m.targetId);
+        const pairText = pairNet > 0
+          ? `${targetFirst} owes you ${fmt(pairNet)}`
+          : pairNet < 0
+            ? `You owe ${targetFirst} ${fmt(Math.abs(pairNet))}`
+            : `Even with ${targetFirst}`;
         return `
           <div class="sheet-backdrop">
             <div class="sheet">
@@ -1437,17 +1487,20 @@
                     ${members.map(id => {
                       const u = userById(id);
                       const act = id === m.targetId;
-                      return `<button class="chip-sm" style="background:${act ? 'var(--emerald-600)' : 'var(--bg-subtle)'}; color:${act ? 'white' : 'var(--text-primary)'};" onclick="state.modal.targetId='${esc(id)}'; state.modal.gpayLaunched=false; render();">${esc(u.name.split(' ')[0])}</button>`;
+                      return `<button class="chip-sm" style="background:${act ? 'var(--emerald-600)' : 'var(--bg-subtle)'}; color:${act ? 'white' : 'var(--text-primary)'};" onclick="setSettleTarget('${esc(id)}')">${esc(u.name.split(' ')[0])}</button>`;
                     }).join('')}
                   </div>
                 </div>
 
                 <div class="pill-tabs">
-                  <button class="pill-tab ${m.youPay ? 'active' : ''}" onclick="state.modal.youPay=true; render();">You paid ${esc(target.name.split(' ')[0])}</button>
-                  <button class="pill-tab ${!m.youPay ? 'active' : ''}" onclick="state.modal.youPay=false; render();">${esc(target.name.split(' ')[0])} paid you</button>
+                  <button class="pill-tab ${m.youPay ? 'active' : ''}" onclick="setSettleDirection(true)">You paid ${esc(targetFirst)}</button>
+                  <button class="pill-tab ${!m.youPay ? 'active' : ''}" onclick="setSettleDirection(false)">${esc(targetFirst)} paid you</button>
                 </div>
 
-                <input class="field-input" id="mSettleAmt" type="number" step="0.01" value="${esc(m.amount)}" oninput="state.modal.amount=this.value;" />
+                <div>
+                  <input class="field-input" id="mSettleAmt" type="number" step="0.01" value="${esc(m.amount)}" oninput="state.modal.amount=this.value;" />
+                  <div style="font-size:11px; font-weight:600; color:var(--emerald-700); margin-top:5px;">${esc(pairText)}</div>
+                </div>
 
                 ${m.youPay ? `
                   <div style="background:var(--emerald-50); border:1px solid var(--emerald-200); border-radius:18px; padding:13px;">
