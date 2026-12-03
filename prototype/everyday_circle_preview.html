@@ -814,6 +814,8 @@
     window.setSettleDirection = (youPay) => {
       const m = state.modal;
       if (!m || m.type !== 'settleUp') return;
+      const net = pairwiseNetInGroup(m.groupId, m.targetId);
+      if (net !== 0 && ((youPay && net > 0) || (!youPay && net < 0))) return;
       m.youPay = youPay;
       const cents = expectedSettleCents(m.groupId, m.targetId, youPay);
       m.amount = (cents / 100).toFixed(2);
@@ -1471,6 +1473,8 @@
         const target = userById(m.targetId);
         const targetFirst = target.name.split(' ')[0];
         const pairNet = pairwiseNetInGroup(g.id, m.targetId);
+        const canYouPay = pairNet <= 0;
+        const canTheyPay = pairNet >= 0;
         const pairText = pairNet > 0
           ? `${targetFirst} owes you ${fmt(pairNet)}`
           : pairNet < 0
@@ -1493,8 +1497,8 @@
                 </div>
 
                 <div class="pill-tabs">
-                  <button class="pill-tab ${m.youPay ? 'active' : ''}" onclick="setSettleDirection(true)">You paid ${esc(targetFirst)}</button>
-                  <button class="pill-tab ${!m.youPay ? 'active' : ''}" onclick="setSettleDirection(false)">${esc(targetFirst)} paid you</button>
+                  <button class="pill-tab ${m.youPay ? 'active' : ''}" ${!canYouPay ? 'disabled style="opacity:0.4; cursor:not-allowed;" title="No payment needed"' : ''} onclick="setSettleDirection(true)">You paid ${esc(targetFirst)}</button>
+                  <button class="pill-tab ${!m.youPay ? 'active' : ''}" ${!canTheyPay ? 'disabled style="opacity:0.4; cursor:not-allowed;" title="No payment needed"' : ''} onclick="setSettleDirection(false)">${esc(targetFirst)} paid you</button>
                 </div>
 
                 <div>

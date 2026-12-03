@@ -104,6 +104,16 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
     return target.netCents > 0 ? target.netCents : 0;
   }
 
+  bool _isDirectionEnabled(SettleUpTarget target, bool youPay) {
+    if (target.netCents == 0) return true;
+    return youPay ? target.netCents < 0 : target.netCents > 0;
+  }
+
+  bool _effectiveYouPay(SettleUpTarget? target) {
+    if (target == null || target.netCents == 0) return _youPay;
+    return target.netCents < 0;
+  }
+
   List<SettleUpTarget> _targetsForGroup(String groupId, [GroupDetail? liveDetail]) {
     final group = widget.groups.firstWhere(
       (g) => g.id == groupId,
@@ -222,6 +232,7 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
   }
 
   void _setDirection(SettleUpTarget target, bool youPay) {
+    if (!_isDirectionEnabled(target, youPay)) return;
     setState(() {
       _youPay = youPay;
       final cents = _expectedCentsForDirection(target, youPay);
@@ -297,10 +308,19 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
       return;
     }
 
+    final currentTargets = _targetsForGroup(_groupId, ref.read(groupDetailProvider(_groupId)).valueOrNull);
+    final SettleUpTarget? activeTarget = currentTargets.isEmpty
+        ? null
+        : currentTargets.firstWhere(
+            (t) => t.userId == _selectedUserId,
+            orElse: () => currentTargets.first,
+          );
+    final effectiveYouPay = _effectiveYouPay(activeTarget);
+
     final fromUserId =
-        _isThirdPartyPair ? (_fromUserId ?? '') : (_youPay ? widget.currentUserId : _selectedUserId);
+        _isThirdPartyPair ? (_fromUserId ?? '') : (effectiveYouPay ? widget.currentUserId : _selectedUserId);
     final toUserId =
-        _isThirdPartyPair ? (_toUserId ?? '') : (_youPay ? _selectedUserId : widget.currentUserId);
+        _isThirdPartyPair ? (_toUserId ?? '') : (effectiveYouPay ? _selectedUserId : widget.currentUserId);
     if (fromUserId.isEmpty || toUserId.isEmpty || fromUserId == toUserId) {
       setState(() => _error = 'Payer and recipient must be different members.');
       return;
@@ -345,6 +365,9 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
             (t) => t.userId == _selectedUserId,
             orElse: () => visibleTargets.first,
           );
+    final effectiveYouPay = _effectiveYouPay(target);
+    final canYouPay = target != null && _isDirectionEnabled(target, true);
+    final canTheyPay = target != null && _isDirectionEnabled(target, false);
     final sym = currencySymbol(selectedGroup.currency);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     final colors = AppColors.of(context);
@@ -565,15 +588,17 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                             Expanded(
                               child: _DirectionPill(
                                 label: 'You paid ${target!.shortName}',
-                                active: _youPay,
-                                onTap: () => _setDirection(target, true),
+                                active: effectiveYouPay,
+                                enabled: canYouPay,
+                                onTap: canYouPay ? () => _setDirection(target, true) : null,
                               ),
                             ),
                             Expanded(
                               child: _DirectionPill(
                                 label: '${target.shortName} paid you',
-                                active: !_youPay,
-                                onTap: () => _setDirection(target, false),
+                                active: !effectiveYouPay,
+                                enabled: canTheyPay,
+                                onTap: canTheyPay ? () => _setDirection(target, false) : null,
                               ),
                             ),
                           ],
@@ -651,7 +676,7 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                       ],
                     ),
                   ),
-                  if (!_isThirdPartyPair && _youPay && target != null) ...[
+                  if (!_isThirdPartyPair && effectiveYouPay && target != null) ...[
                     const SizedBox(height: 14),
                     Container(
                       padding: const EdgeInsets.all(14),
@@ -857,37 +882,42 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
 class _DirectionPill extends StatelessWidget {
   final String label;
   final bool active;
-  final VoidCallback onTap;
+  final bool enabled;
+  final VoidCallback? onTap;
 
   const _DirectionPill({
     required this.label,
     required this.active,
+    this.enabled = true,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-        decoration: BoxDecoration(
-          color: active ? colors.card : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-          boxShadow: active
-              ? [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 4, offset: const Offset(0, 1))]
-              : null,
-        ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: active ? colors.textPrimary : colors.textMuted,
+    return Opacity(
+      opacity: enabled ? 1.0 : 0.4,
+      child: GestureDetector(
+        onTap: enabled ? onTap : null,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+          decoration: BoxDecoration(
+            color: active ? colors.card : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: active
+                ? [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 4, offset: const Offset(0, 1))]
+                : null,
+          ),
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: active ? colors.textPrimary : colors.textMuted,
+            ),
           ),
         ),
       ),
