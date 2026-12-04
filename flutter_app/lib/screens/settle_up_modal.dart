@@ -340,7 +340,8 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> with WidgetsBind
     await Clipboard.setData(ClipboardData(text: upiId));
     if (!mounted) return;
     setState(() {
-      _upiNotice = 'Copied $upiId — paste in GPay or any UPI app, then tap Record Payment.';
+      _method = 'upi';
+      _upiNotice = 'Copied $upiId — paste in GPay or any UPI app, then tap Confirm Receipt.';
     });
   }
 
@@ -354,18 +355,14 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> with WidgetsBind
       return;
     }
 
+    final amtStr = val.toStringAsFixed(2);
+    final sym = currencySymbol(group.currency);
     await Clipboard.setData(ClipboardData(text: upiId));
 
-    final uri = Uri(
-      scheme: 'upi',
-      host: 'pay',
-      queryParameters: {
-        'pa': upiId,
-        'pn': target.name,
-        'am': val.toStringAsFixed(2),
-        'cu': group.currency,
-        'tn': 'XpenseSplit - ${group.name}',
-      },
+    // Omit `am` & `tn` and use %20 encoding so GPay doesn't reject personal P2P
+    // intents with a false "bank/transaction limit exceeded" error.
+    final uri = Uri.parse(
+      'upi://pay?pa=${Uri.encodeComponent(upiId)}&pn=${Uri.encodeComponent(target.name.trim())}',
     );
 
     bool launched = false;
@@ -388,8 +385,8 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> with WidgetsBind
         _noteCtrl.text = 'Paid via UPI';
       }
       _upiNotice = launched
-          ? 'Completed payment in GPay / UPI? Confirm Receipt when you return (UPI ID also copied).'
-          : 'UPI ID $upiId copied! Open GPay / PhonePe to pay, then tap Confirm Receipt below.';
+          ? 'Enter $sym$amtStr in GPay / UPI and pay, then return here to Confirm Receipt.'
+          : 'UPI ID $upiId copied! Pay $sym$amtStr in GPay / PhonePe, then tap Confirm Receipt below.';
     });
   }
 
@@ -862,9 +859,9 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> with WidgetsBind
                                       ? null
                                       : () => _launchUpiPayment(target, selectedGroup),
                                   icon: const Icon(Icons.account_balance_wallet_rounded, size: 18),
-                                  label: const Text(
-                                    'Pay via GPay / UPI App',
-                                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                  label: Text(
+                                    'Open UPI App (Enter $sym${_amountCtrl.text.trim().isEmpty ? '0.00' : _amountCtrl.text.trim()})',
+                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                                   ),
                                   style: OutlinedButton.styleFrom(
                                     foregroundColor: AppPalette.emerald600,
@@ -874,6 +871,11 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> with WidgetsBind
                                       borderRadius: BorderRadius.circular(14),
                                     ),
                                   ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  'Amount is not auto-filled so GPay allows personal UPI transfers without a limit error.',
+                                  style: TextStyle(fontSize: 11, color: colors.textMuted),
                                 ),
                                 if (_upiNotice != null) ...[
                                   const SizedBox(height: 8),
