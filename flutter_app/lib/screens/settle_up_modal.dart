@@ -37,6 +37,7 @@ Future<bool?> showSettleUpSheet({
   String? initialFromUserId,
   String? initialToUserId,
   int? suggestedCents,
+  bool autoLaunchUpi = false,
 }) {
   return showModalBottomSheet<bool>(
     context: context,
@@ -52,6 +53,7 @@ Future<bool?> showSettleUpSheet({
       initialFromUserId: initialFromUserId,
       initialToUserId: initialToUserId,
       suggestedCents: suggestedCents,
+      autoLaunchUpi: autoLaunchUpi,
     ),
   );
 }
@@ -66,6 +68,7 @@ class _SettleUpSheet extends ConsumerStatefulWidget {
   final String? initialFromUserId;
   final String? initialToUserId;
   final int? suggestedCents;
+  final bool autoLaunchUpi;
 
   const _SettleUpSheet({
     required this.currentUserId,
@@ -77,13 +80,14 @@ class _SettleUpSheet extends ConsumerStatefulWidget {
     this.initialFromUserId,
     this.initialToUserId,
     this.suggestedCents,
+    this.autoLaunchUpi = false,
   });
 
   @override
   ConsumerState<_SettleUpSheet> createState() => _SettleUpSheetState();
 }
 
-class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
+class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> with WidgetsBindingObserver {
   late String _selectedUserId;
   late String _groupId;
   late bool _youPay;
@@ -92,8 +96,13 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
   String? _toUserId;
   late TextEditingController _amountCtrl;
   final _noteCtrl = TextEditingController();
+  final _receiptRefCtrl = TextEditingController();
+  String _method = 'outside';
   bool _saving = false;
   bool _upiLaunched = false;
+  bool _awaitingUpiReturn = false;
+  bool _resumePromptOpen = false;
+  bool _sendingUpiNudge = false;
   String? _upiNotice;
   String? _error;
 
@@ -160,6 +169,7 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.initialGroupId != null &&
         widget.groups.any((g) => g.id == widget.initialGroupId)) {
       _groupId = widget.initialGroupId!;
@@ -203,6 +213,9 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
     );
     _selectedUserId = defaultTarget.userId;
     _youPay = defaultTarget.netCents < 0;
+    _method = (defaultTarget.upiId != null && defaultTarget.upiId!.trim().isNotEmpty && _youPay)
+        ? 'upi'
+        : 'outside';
     final expected = _expectedCentsForDirection(defaultTarget, _youPay);
     final initialCents = (widget.suggestedCents != null && widget.initialTargetUserId != null)
         ? widget.suggestedCents!
@@ -210,12 +223,88 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
     _amountCtrl = TextEditingController(
       text: initialCents > 0 ? (initialCents / 100.0).toStringAsFixed(2) : '0.00',
     );
+    if (widget.autoLaunchUpi &&
+        !_isThirdPartyPair &&
+        _youPay &&
+        defaultTarget.upiId != null &&
+        defaultTarget.upiId!.trim().isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final g = widget.groups.firstWhere(
+          (x) => x.id == _groupId,
+          orElse: () => widget.groups.first,
+        );
+        _launchUpiPayment(defaultTarget, g);
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed ||
+        !_awaitingUpiReturn ||
+        _resumePromptOpen ||
+        !mounted ||
+        _saving) {
+      return;
+    }
+    _awaitingUpiReturn = false;
+    _resumePromptOpen = true;
+
+    final liveDetail = ref.read(groupDetailProvider(_groupId)).valueOrNull;
+    final visibleTargets = _targetsForGroup(_groupId, liveDetail);
+    final target = visibleTargets.isEmpty
+        ? null
+        : visibleTargets.firstWhere(
+            (t) => t.userId == _selectedUserId,
+            orElse: () => visibleTargets.first,
+          );
+    final group = widget.groups.firstWhere(
+      (g) => g.id == _groupId,
+      orElse: () => widget.groups.first,
+    );
+    final sym = currencySymbol(group.currency);
+    final amtDisplay = _amountCtrl.text.trim().isEmpty ? '0.00' : _amountCtrl.text.trim();
+    final receiverName = target?.name ?? 'member';
+
+    showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Confirm UPI Payment'),
+        content: Text(
+          'Did your $sym$amtDisplay UPI payment to $receiverName go through?\n\nConfirming clears this balance immediately and sends them a receipt notice.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dCtx).pop(false),
+            child: const Text('Not yet'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dCtx).pop(true),
+            child: const Text('Yes, Confirm Receipt'),
+          ),
+        ],
+      ),
+    ).then((confirmed) {
+      _resumePromptOpen = false;
+      if (confirmed == true && mounted) {
+        setState(() {
+          _method = 'upi';
+          if (_noteCtrl.text.trim().isEmpty) {
+            _noteCtrl.text = 'Paid via UPI';
+          }
+        });
+        _submit();
+      }
+    });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _amountCtrl.dispose();
     _noteCtrl.dispose();
+    _receiptRefCtrl.dispose();
     super.dispose();
   }
 
@@ -223,9 +312,13 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
     setState(() {
       _selectedUserId = target.userId;
       _youPay = target.netCents < 0;
+      _method = (target.upiId != null && target.upiId!.trim().isNotEmpty && _youPay)
+          ? 'upi'
+          : 'outside';
       final cents = _expectedCentsForDirection(target, _youPay);
       _amountCtrl.text = cents > 0 ? (cents / 100.0).toStringAsFixed(2) : '0.00';
       _upiLaunched = false;
+      _awaitingUpiReturn = false;
       _upiNotice = null;
       _error = null;
     });
@@ -276,23 +369,57 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
     );
 
     bool launched = false;
+    _awaitingUpiReturn = true;
     try {
       launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {
       launched = false;
     }
+    if (!launched) {
+      _awaitingUpiReturn = false;
+    }
 
     if (!mounted) return;
     setState(() {
       _upiLaunched = true;
+      _method = 'upi';
       _error = null;
       if (_noteCtrl.text.trim().isEmpty) {
         _noteCtrl.text = 'Paid via UPI';
       }
       _upiNotice = launched
-          ? 'Completed payment in GPay / UPI? Tap Record Payment below (UPI ID also copied).'
-          : 'UPI ID $upiId copied! Open GPay / PhonePe to pay, then tap Record Payment below.';
+          ? 'Completed payment in GPay / UPI? Confirm Receipt when you return (UPI ID also copied).'
+          : 'UPI ID $upiId copied! Open GPay / PhonePe to pay, then tap Confirm Receipt below.';
     });
+  }
+
+  Future<void> _nudgeReceiverUpi(SettleUpTarget target) async {
+    setState(() {
+      _sendingUpiNudge = true;
+      _error = null;
+    });
+    try {
+      final val = double.tryParse(_amountCtrl.text.trim()) ?? 0;
+      final cents = (val * 100).round();
+      await ref.read(apiClientProvider).sendPaymentReminder(
+            groupId: _groupId,
+            fromUserId: widget.currentUserId,
+            toUserId: target.userId,
+            amountCents: cents,
+            kind: 'upi_nudge',
+          );
+      if (!mounted) return;
+      setState(() {
+        _sendingUpiNudge = false;
+        _upiNotice = 'Asked ${target.shortName} to add their UPI ID in XpenseSplit!';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _sendingUpiNudge = false;
+        _upiNotice = e.toString();
+      });
+    }
   }
 
   Future<void> _submit() async {
@@ -337,6 +464,8 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
             fromUserId: fromUserId,
             toUserId: toUserId,
             amountCents: cents,
+            method: _method,
+            receiptRef: _receiptRefCtrl.text.trim(),
             note: _noteCtrl.text.trim(),
           );
       ref.invalidate(groupDetailProvider(_groupId));
@@ -761,13 +890,84 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                                 ],
                               ],
                             )
-                          : Text(
-                              '${target.shortName} has not added a Primary UPI ID in their profile yet.',
-                              style: TextStyle(fontSize: 12, color: colors.textMuted),
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Text(
+                                  '${target.shortName} has not added a Primary UPI ID yet — settle outside (Cash / Bank / Direct) and tap Confirm Receipt below.',
+                                  style: TextStyle(fontSize: 12, color: colors.textSecondary),
+                                ),
+                                const SizedBox(height: 6),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: TextButton.icon(
+                                    onPressed: (_saving || _sendingUpiNudge)
+                                        ? null
+                                        : () => _nudgeReceiverUpi(target),
+                                    icon: const Icon(Icons.notifications_active_outlined, size: 15),
+                                    label: Text(
+                                      _sendingUpiNudge
+                                          ? 'Sending...'
+                                          : 'Ask ${target.shortName} to add UPI ID',
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                    ),
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: AppPalette.violet600,
+                                      visualDensity: VisualDensity.compact,
+                                      padding: EdgeInsets.zero,
+                                    ),
+                                  ),
+                                ),
+                                if (_upiNotice != null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: Text(
+                                      _upiNotice!,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: colors.emeraldText,
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                     ),
                   ],
                   const SizedBox(height: 14),
+                  Text(
+                    'Settlement Method',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Center(child: Text('Paid via UPI App', style: TextStyle(fontSize: 12))),
+                          selected: _method == 'upi',
+                          onSelected: _saving ? null : (_) => setState(() => _method = 'upi'),
+                          selectedColor: colors.emeraldBg,
+                          side: BorderSide(color: _method == 'upi' ? AppPalette.emerald600 : colors.border),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Center(child: Text('Settled Outside / Cash', style: TextStyle(fontSize: 12))),
+                          selected: _method == 'outside',
+                          onSelected: _saving ? null : (_) => setState(() => _method = 'outside'),
+                          selectedColor: colors.violetBg,
+                          side: BorderSide(color: _method == 'outside' ? AppPalette.violet600 : colors.border),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
                   Text(
                     'Apply to Group',
                     style: TextStyle(
@@ -830,6 +1030,26 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                   ),
                   const SizedBox(height: 12),
                   TextField(
+                    controller: _receiptRefCtrl,
+                    decoration: InputDecoration(
+                      hintText: _method == 'upi'
+                          ? 'UPI Ref / UTR (optional, for receipt)'
+                          : 'Receipt / Transfer Ref (optional)',
+                      filled: true,
+                      fillColor: colors.inputFill,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: BorderSide(color: colors.border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: BorderSide(color: colors.border),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
                     controller: _noteCtrl,
                     decoration: InputDecoration(
                       hintText: 'Note (optional, e.g. UPI / Cash)',
@@ -865,7 +1085,7 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                     ),
                     child: Text(
-                      _saving ? 'Recording...' : 'Confirm Settlement',
+                      _saving ? 'Confirming...' : 'Confirm Receipt',
                       style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                     ),
                   ),

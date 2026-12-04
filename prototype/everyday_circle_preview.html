@@ -866,19 +866,37 @@
       if (cents <= 0) return showToast('Enter a valid amount.');
       const fromUserId = m.youPay ? state.user.id : m.targetId;
       const toUserId = m.youPay ? m.targetId : state.user.id;
+      const method = m.method || (m.gpayLaunched ? 'upi' : 'outside');
+      const recRef = (document.getElementById('mSettleRef')?.value || '').trim();
       state.settlements.unshift({
         id: 's_' + Date.now(),
         groupId: m.groupId,
         fromUserId,
         toUserId,
         amountCents: cents,
-        note: document.getElementById('mSettleNote').value.trim() || (m.gpayLaunched ? 'Paid via GPay' : 'Settled'),
+        method,
+        receiptRef: recRef || null,
+        note: document.getElementById('mSettleNote').value.trim() || (method === 'upi' ? 'Paid via UPI' : 'Settled outside'),
         createdAt: TODAY
       });
       state.modal = null;
       save();
       render();
-      showToast('Settlement recorded!');
+      showToast('Receipt confirmed & receiver notified!');
+    };
+
+    window.undoSettlementDemo = (sid) => {
+      state.settlements = state.settlements.filter(s => s.id !== sid);
+      save();
+      render();
+      showToast('Marked Not Received / Undone — balance reopened.');
+    };
+
+    window.remindDebtDemo = (fromName, toName, amtCents, upiId) => {
+      const msg = upiId
+        ? `Reminder sent to ${fromName}: Pay ₹${(amtCents / 100).toFixed(2)} to ${toName} (${upiId}) & confirm receipt.`
+        : `Reminder sent to ${fromName}: Settle ₹${(amtCents / 100).toFixed(2)} outside with ${toName} & confirm receipt.`;
+      showToast(msg);
     };
 
     window.saveProfileDemo = () => {
@@ -1214,6 +1232,13 @@
               </div>
             ` : '')}
 
+            ${isCircle && !isCompleted && !state.user.upiId ? `
+              <div class="row-between" style="background:#f5f3ff; border:1px solid #ddd6fe; border-radius:14px; padding:10px 12px; gap:8px;">
+                <span style="font-size:11px; font-weight:600; color:#5b21b6;">Add your UPI ID so circle members can pay you in 1 tap right after expenses are split.</span>
+                <button class="chip-sm" style="background:#7c3aed; color:white; white-space:nowrap;" onclick="state.modal={type:'editProfile'}; render();">Add UPI ID</button>
+              </div>
+            ` : ''}
+
             <div class="pill-tabs three">
               <button class="pill-tab ${state.groupTab==='expenses'?'active':''}" onclick="state.groupTab='expenses'; render();">Expenses</button>
               <button class="pill-tab ${state.groupTab==='balances'?'active':''}" onclick="state.groupTab='balances'; render();">Balances</button>
@@ -1271,18 +1296,44 @@
                   const fromU = userById(d.fromUserId);
                   const toU = userById(d.toUserId);
                   const iOwe = d.fromUserId === state.user.id;
+                  const hasUpi = Boolean(toU.upiId);
                   return `
-                    <div class="list-row" style="cursor:default;">
-                      <div>
-                        <div style="font-size:13px; font-weight:700;">${esc(fromU.name)} owes ${esc(toU.name)}</div>
-                        <div style="font-size:13px; font-weight:800;" class="neg">${fmtCents(d.amountCents)}</div>
-                        ${iOwe && toU.upiId ? `<div style="font-size:11px; color:var(--emerald-600); font-weight:600;">GPay / UPI: ${esc(toU.upiId)}</div>` : ''}
+                    <div class="list-row" style="cursor:default; align-items:flex-start; flex-direction:column; gap:8px;">
+                      <div style="width:100%;" class="row-between">
+                        <div>
+                          <div style="font-size:13px; font-weight:700;">${esc(fromU.name)} owes ${esc(toU.name)}</div>
+                          <div style="font-size:13px; font-weight:800;" class="neg">${fmtCents(d.amountCents)}</div>
+                          <div style="font-size:11px; color:${hasUpi ? 'var(--emerald-600)' : 'var(--text-muted)'}; font-weight:600;">
+                            ${hasUpi ? 'UPI ready: ' + esc(toU.upiId) : 'No UPI ID saved — settle outside &amp; confirm receipt'}
+                          </div>
+                        </div>
                       </div>
-                      ${isCompleted ? `<span class="chip-sm">Locked</span>` : `<button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);" onclick="openSettleModal('${esc(g.id)}', '${esc(iOwe ? toU.id : fromU.id)}', ${d.amountCents})">${iOwe && toU.upiId ? 'Pay via GPay' : 'Settle'}</button>`}
+                      <div style="display:flex; gap:6px; flex-wrap:wrap; width:100%; justify-content:flex-end;">
+                        ${isCompleted ? `<span class="chip-sm">Locked</span>` : `
+                          ${!iOwe ? `<button class="chip-sm" onclick="remindDebtDemo('${esc(fromU.name)}','${esc(toU.name)}',${d.amountCents},'${esc(toU.upiId || '')}')">Remind</button>` : ''}
+                          <button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);" onclick="openSettleModal('${esc(g.id)}', '${esc(iOwe ? toU.id : fromU.id)}', ${d.amountCents})">${iOwe ? (hasUpi ? 'Pay via UPI' : 'Settle Outside') : 'Confirm Receipt'}</button>
+                        `}
+                      </div>
                     </div>
                   `;
                 }).join('')}
               </div>
+              ${state.settlements.filter(s => s.groupId === g.id).length ? `
+                <div class="list-card" style="margin-top:10px;">
+                  ${state.settlements.filter(s => s.groupId === g.id).map(s => `
+                    <div class="list-row" style="cursor:default;">
+                      <div>
+                        <div style="font-size:13px; font-weight:600;">${esc(userById(s.fromUserId).name)} paid ${esc(userById(s.toUserId).name)} <span class="chip-sm">${esc(s.method === 'upi' ? 'UPI' : 'Outside')}</span></div>
+                        <div style="font-size:11px; color:var(--text-muted);">${esc(s.note)}${s.receiptRef ? ' • Ref: ' + esc(s.receiptRef) : ''}</div>
+                      </div>
+                      <div style="text-align:right;">
+                        <div style="font-size:13px; font-weight:700;" class="pos">${fmtCents(s.amountCents)}</div>
+                        ${!isCompleted ? `<button class="chip-sm" style="margin-top:4px; color:var(--rose-700);" onclick="undoSettlementDemo('${esc(s.id)}')">Not received?</button>` : ''}
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : ''}
             ` : `
               ${!isCompleted ? `
                 <div class="card stack-4">
@@ -1530,8 +1581,9 @@
                   </div>
                 ` : ''}
 
-                <input class="field-input" id="mSettleNote" placeholder="Note (e.g. Paid via GPay / Cash)" value="${m.gpayLaunched ? 'Paid via GPay' : ''}" />
-                <button class="btn-emerald" onclick="saveSettlementDemo()">Record Payment</button>
+                <input class="field-input" id="mSettleRef" placeholder="UPI Ref / Receipt Ref (optional)" />
+                <input class="field-input" id="mSettleNote" placeholder="Note (e.g. Paid via UPI / Cash)" value="${m.gpayLaunched ? 'Paid via UPI' : ''}" />
+                <button class="btn-emerald" onclick="saveSettlementDemo()">Confirm Receipt</button>
               </div>
             </div>
           </div>

@@ -201,7 +201,10 @@ class SettlementItem {
   final String toUserId;
   final String toUserName;
   final int amountCents;
+  final String method;
+  final String? receiptRef;
   final String note;
+  final String createdBy;
   final String createdAt;
 
   const SettlementItem({
@@ -212,7 +215,10 @@ class SettlementItem {
     required this.toUserId,
     required this.toUserName,
     required this.amountCents,
+    this.method = 'manual',
+    this.receiptRef,
     required this.note,
+    this.createdBy = '',
     required this.createdAt,
   });
 
@@ -225,7 +231,66 @@ class SettlementItem {
       toUserId: json['toUserId'] as String,
       toUserName: (json['toUserName'] as String?) ?? 'Unknown',
       amountCents: (json['amountCents'] as num).toInt(),
+      method: (json['method'] as String?) ?? 'manual',
+      receiptRef: json['receiptRef'] as String?,
       note: (json['note'] as String?) ?? '',
+      createdBy: (json['createdBy'] as String?) ?? '',
+      createdAt: (json['createdAt'] as String?) ?? '',
+    );
+  }
+}
+
+class PaymentReminderItem {
+  final String id;
+  final String groupId;
+  final String groupName;
+  final String currency;
+  final String fromUserId;
+  final String fromUserName;
+  final String toUserId;
+  final String toUserName;
+  final String? toUpiId;
+  final String? settlementId;
+  final String kind; // 'due_reminder' | 'settlement_confirm' | 'upi_nudge'
+  final int amountCents;
+  final String message;
+  final String channel;
+  final String createdAt;
+
+  const PaymentReminderItem({
+    required this.id,
+    required this.groupId,
+    required this.groupName,
+    required this.currency,
+    required this.fromUserId,
+    required this.fromUserName,
+    required this.toUserId,
+    required this.toUserName,
+    this.toUpiId,
+    this.settlementId,
+    required this.kind,
+    required this.amountCents,
+    required this.message,
+    required this.channel,
+    required this.createdAt,
+  });
+
+  factory PaymentReminderItem.fromJson(Map<String, dynamic> json) {
+    return PaymentReminderItem(
+      id: json['id'] as String,
+      groupId: json['groupId'] as String,
+      groupName: (json['groupName'] as String?) ?? '',
+      currency: (json['currency'] as String?) ?? 'INR',
+      fromUserId: (json['fromUserId'] as String?) ?? '',
+      fromUserName: (json['fromUserName'] as String?) ?? 'Member',
+      toUserId: (json['toUserId'] as String?) ?? '',
+      toUserName: (json['toUserName'] as String?) ?? 'Member',
+      toUpiId: json['toUpiId'] as String?,
+      settlementId: json['settlementId'] as String?,
+      kind: (json['kind'] as String?) ?? 'due_reminder',
+      amountCents: (json['amountCents'] as num?)?.toInt() ?? 0,
+      message: (json['message'] as String?) ?? '',
+      channel: (json['channel'] as String?) ?? 'manual',
       createdAt: (json['createdAt'] as String?) ?? '',
     );
   }
@@ -540,6 +605,7 @@ class OverallSummary {
   final int totalMyPaidCents;
   final List<GroupSpendStat> groupSpendStats;
   final List<RecurringBillItem> dueRecurringBills;
+  final List<PaymentReminderItem> paymentReminders;
   final List<FriendBalance> friendBalances;
   final List<ActivityItem> recentActivity;
 
@@ -551,6 +617,7 @@ class OverallSummary {
     this.totalMyPaidCents = 0,
     this.groupSpendStats = const [],
     this.dueRecurringBills = const [],
+    this.paymentReminders = const [],
     required this.friendBalances,
     required this.recentActivity,
   });
@@ -568,6 +635,9 @@ class OverallSummary {
     final dueRecurring = (json['dueRecurringBills'] as List<dynamic>? ?? [])
         .map((e) => RecurringBillItem.fromJson(e as Map<String, dynamic>))
         .toList();
+    final reminders = (json['paymentReminders'] as List<dynamic>? ?? [])
+        .map((e) => PaymentReminderItem.fromJson(e as Map<String, dynamic>))
+        .toList();
     return OverallSummary(
       totalOwedToYouCents: (json['totalOwedToYouCents'] as num?)?.toInt() ?? 0,
       totalYouOweCents: (json['totalYouOweCents'] as num?)?.toInt() ?? 0,
@@ -576,6 +646,7 @@ class OverallSummary {
       totalMyPaidCents: (json['totalMyPaidCents'] as num?)?.toInt() ?? 0,
       groupSpendStats: stats,
       dueRecurringBills: dueRecurring,
+      paymentReminders: reminders,
       friendBalances: friends,
       recentActivity: activity,
     );

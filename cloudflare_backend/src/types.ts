@@ -101,8 +101,26 @@ export interface SettlementRow {
   from_user_id: string;
   to_user_id: string;
   amount_cents: number;
+  method?: string;
+  receipt_ref?: string | null;
   note: string;
   created_by: string;
+  created_at: string;
+}
+
+export interface PaymentReminderRow {
+  id: string;
+  group_id: string;
+  target_user_id: string;
+  from_user_id: string;
+  to_user_id: string;
+  settlement_id?: string | null;
+  kind: 'due_reminder' | 'settlement_confirm' | 'upi_nudge';
+  amount_cents: number;
+  message: string;
+  channel: string;
+  sent_by: string;
+  dismissed_at?: string | null;
   created_at: string;
 }
 

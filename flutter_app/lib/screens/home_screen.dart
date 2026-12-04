@@ -742,12 +742,82 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
+  Future<void> _sendFriendReminder(FriendBalance friend, AppUser? user) async {
+    if (user == null || friend.defaultGroupId.isEmpty) {
+      _showToast('Open a shared group to send a payment reminder.');
+      return;
+    }
+    try {
+      final res = await ref.read(apiClientProvider).sendPaymentReminder(
+            groupId: friend.defaultGroupId,
+            fromUserId: friend.userId,
+            toUserId: user.id,
+            amountCents: friend.netCents.abs(),
+          );
+      ref.invalidate(summaryProvider);
+      _showToast(
+        res.emailSent
+            ? 'Reminder sent to ${friend.name} (App + Email)!'
+            : 'In-app reminder sent to ${friend.name}!',
+      );
+    } catch (e) {
+      _showToast(e.toString());
+    }
+  }
+
+  Future<void> _dismissReminder(String reminderId) async {
+    try {
+      await ref.read(apiClientProvider).dismissReminder(reminderId);
+      ref.invalidate(summaryProvider);
+    } catch (e) {
+      _showToast(e.toString());
+    }
+  }
+
+  Future<void> _undoReminderSettlement(PaymentReminderItem reminder) async {
+    if (reminder.settlementId == null || reminder.settlementId!.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Not Received / Undo?'),
+        content: Text(
+          'Remove the ${formatCents(reminder.amountCents, currency: reminder.currency)} settlement from ${reminder.fromUserName} in ${reminder.groupName} and reopen this balance?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep Settled'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Not Received / Undo'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await ref.read(apiClientProvider).deleteSettlement(
+            groupId: reminder.groupId,
+            settlementId: reminder.settlementId!,
+          );
+      ref.invalidate(groupDetailProvider(reminder.groupId));
+      ref.invalidate(groupsProvider);
+      ref.invalidate(summaryProvider);
+      _showToast('Settlement undone & ${reminder.fromUserName} alerted.');
+    } catch (e) {
+      _showToast(e.toString());
+    }
+  }
+
   Future<void> _openNotificationsSheet(
     List<GroupSummary> groups,
     OverallSummary? summary,
     AppUser? user,
   ) async {
     final dueBills = summary?.dueRecurringBills ?? const <RecurringBillItem>[];
+    final reminders = summary?.paymentReminders ?? const <PaymentReminderItem>[];
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -812,6 +882,220 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
+                if (reminders.isNotEmpty) ...[
+                  Text(
+                    'PAYMENT ALERTS & RECEIPTS (${reminders.length})',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.7,
+                      color: colors.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final r in reminders) ...[
+                    Builder(builder: (_) {
+                      final isConfirm = r.kind == 'settlement_confirm';
+                      final isUpiNudge = r.kind == 'upi_nudge';
+                      final cardBg = isConfirm
+                          ? colors.emeraldBg
+                          : isUpiNudge
+                              ? colors.violetBg
+                              : colors.amberBg;
+                      final cardBorder = isConfirm
+                          ? colors.emeraldBorder
+                          : isUpiNudge
+                              ? colors.violetBorder
+                              : colors.amberBorder;
+                      final accentText = isConfirm
+                          ? colors.emeraldText
+                          : isUpiNudge
+                              ? colors.violetText
+                              : colors.amberText;
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: cardBg,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: cardBorder),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    isConfirm
+                                        ? 'Payment Received Notice'
+                                        : isUpiNudge
+                                            ? 'UPI ID Requested'
+                                            : 'Payment Reminder',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w800,
+                                      color: accentText,
+                                    ),
+                                  ),
+                                ),
+                                if (r.amountCents > 0)
+                                  Text(
+                                    formatCents(r.amountCents, currency: r.currency),
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w800,
+                                      color: accentText,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              r.message,
+                              style: TextStyle(fontSize: 12, color: colors.textPrimary),
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                if (isConfirm && r.settlementId != null) ...[
+                                  Expanded(
+                                    child: OutlinedButton(
+                                      onPressed: () {
+                                        Navigator.pop(ctx);
+                                        _undoReminderSettlement(r);
+                                      },
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: colors.dangerText,
+                                        side: BorderSide(color: colors.dangerBorder),
+                                        padding: const EdgeInsets.symmetric(vertical: 8),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(10),
+                                        ),
+                                      ),
+                                      child: const Text(
+                                        'Not Received / Undo',
+                                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: FilledButton(
+                                      onPressed: () {
+                                        Navigator.pop(ctx);
+                                        _dismissReminder(r.id);
+                                      },
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: AppPalette.emerald600,
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(vertical: 8),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(10),
+                                        ),
+                                      ),
+                                      child: const Text(
+                                        'Got it',
+                                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                  ),
+                                ] else if (isUpiNudge && user != null) ...[
+                                  Expanded(
+                                    child: OutlinedButton(
+                                      onPressed: () {
+                                        Navigator.pop(ctx);
+                                        _dismissReminder(r.id);
+                                      },
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(vertical: 8),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(10),
+                                        ),
+                                      ),
+                                      child: const Text('Dismiss', style: TextStyle(fontSize: 11)),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: FilledButton(
+                                      onPressed: () {
+                                        Navigator.pop(ctx);
+                                        _dismissReminder(r.id);
+                                        _openEditProfileSheet(user);
+                                      },
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: AppPalette.violet600,
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(vertical: 8),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(10),
+                                        ),
+                                      ),
+                                      child: const Text(
+                                        'Add UPI ID',
+                                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                  ),
+                                ] else ...[
+                                  Expanded(
+                                    child: OutlinedButton(
+                                      onPressed: () {
+                                        Navigator.pop(ctx);
+                                        _dismissReminder(r.id);
+                                      },
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(vertical: 8),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(10),
+                                        ),
+                                      ),
+                                      child: const Text('Dismiss', style: TextStyle(fontSize: 11)),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: FilledButton(
+                                      onPressed: () {
+                                        Navigator.pop(ctx);
+                                        _openGlobalSettleUp(
+                                          groups,
+                                          summary,
+                                          user,
+                                          targetUserId: r.toUserId,
+                                          groupId: r.groupId,
+                                          suggestedCents: r.amountCents > 0 ? r.amountCents : null,
+                                        );
+                                      },
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: AppPalette.emerald600,
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(vertical: 8),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(10),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        (r.toUpiId != null && r.toUpiId!.isNotEmpty)
+                                            ? 'Pay via UPI'
+                                            : 'Confirm Receipt',
+                                        style: const TextStyle(
+                                            fontSize: 11, fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
+                  const SizedBox(height: 8),
+                ],
                 Text(
                   'DUE RECURRING BILLS (${dueBills.length})',
                   style: TextStyle(
@@ -1050,9 +1334,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 color: colors.textSecondary),
                           ),
                           Positioned(
-                            top: (summary?.dueRecurringBills.isNotEmpty ?? false) ? -3 : 10,
-                            right: (summary?.dueRecurringBills.isNotEmpty ?? false) ? -3 : 10,
-                            child: (summary?.dueRecurringBills.isNotEmpty ?? false)
+                            top: ((summary?.dueRecurringBills.length ?? 0) +
+                                        (summary?.paymentReminders.length ?? 0)) >
+                                    0
+                                ? -3
+                                : 10,
+                            right: ((summary?.dueRecurringBills.length ?? 0) +
+                                        (summary?.paymentReminders.length ?? 0)) >
+                                    0
+                                ? -3
+                                : 10,
+                            child: ((summary?.dueRecurringBills.length ?? 0) +
+                                        (summary?.paymentReminders.length ?? 0)) >
+                                    0
                                 ? Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
                                     decoration: BoxDecoration(
@@ -1061,7 +1355,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                       border: Border.all(color: colors.card, width: 1.5),
                                     ),
                                     child: Text(
-                                      '${summary!.dueRecurringBills.length}',
+                                      '${(summary?.dueRecurringBills.length ?? 0) + (summary?.paymentReminders.length ?? 0)}',
                                       style: const TextStyle(
                                         color: Colors.white,
                                         fontSize: 9,
@@ -1178,6 +1472,100 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             ),
                           ],
                         ],
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+
+            if (summary != null && summary.paymentReminders.isNotEmpty) ...[
+              Builder(builder: (_) {
+                final firstAlert = summary.paymentReminders.first;
+                final isConfirm = firstAlert.kind == 'settlement_confirm';
+                final isUpiNudge = firstAlert.kind == 'upi_nudge';
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 16),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: isConfirm
+                        ? colors.emeraldBg
+                        : isUpiNudge
+                            ? colors.violetBg
+                            : colors.amberBg,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: isConfirm
+                          ? colors.emeraldBorder
+                          : isUpiNudge
+                              ? colors.violetBorder
+                              : colors.amberBorder,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            isConfirm
+                                ? Icons.verified_outlined
+                                : isUpiNudge
+                                    ? Icons.qr_code_2_rounded
+                                    : Icons.payments_outlined,
+                            size: 18,
+                            color: isConfirm
+                                ? colors.emeraldText
+                                : isUpiNudge
+                                    ? colors.violetText
+                                    : colors.amberText,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              summary.paymentReminders.length == 1
+                                  ? (isConfirm
+                                      ? 'Payment Received Notice'
+                                      : isUpiNudge
+                                          ? 'UPI ID Requested'
+                                          : 'Payment Reminder')
+                                  : '${summary.paymentReminders.length} Payment Alerts',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: isConfirm
+                                    ? colors.emeraldText
+                                    : isUpiNudge
+                                        ? colors.violetText
+                                        : colors.amberText,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => _openNotificationsSheet(groups, summary, user),
+                            style: TextButton.styleFrom(
+                              minimumSize: Size.zero,
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            ),
+                            child: Text(
+                              'Review',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: isConfirm
+                                    ? colors.emeraldText
+                                    : isUpiNudge
+                                        ? colors.violetText
+                                        : colors.amberText,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        firstAlert.message,
+                        style: TextStyle(fontSize: 12, color: colors.textPrimary),
                       ),
                     ],
                   ),
@@ -1873,7 +2261,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             Row(
               children: [
                 TextButton(
-                  onPressed: () => _showToast('Reminder noted for ${friend.name}'),
+                  onPressed: () => _sendFriendReminder(friend, user),
                   style: TextButton.styleFrom(
                     backgroundColor: colors.pillBg,
                     foregroundColor: colors.textSecondary,

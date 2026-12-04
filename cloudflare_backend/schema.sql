@@ -57,6 +57,8 @@ CREATE TABLE IF NOT EXISTS settlements (
   from_user_id TEXT NOT NULL REFERENCES users(id),
   to_user_id TEXT NOT NULL REFERENCES users(id),
   amount_cents INTEGER NOT NULL,
+  method TEXT NOT NULL DEFAULT 'manual',
+  receipt_ref TEXT,
   note TEXT NOT NULL DEFAULT '',
   created_by TEXT NOT NULL REFERENCES users(id),
   created_at TEXT NOT NULL
@@ -66,6 +68,25 @@ CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members(user_id);
 CREATE INDEX IF NOT EXISTS idx_expenses_group ON expenses(group_id);
 CREATE INDEX IF NOT EXISTS idx_expense_splits_expense ON expense_splits(expense_id);
 CREATE INDEX IF NOT EXISTS idx_settlements_group ON settlements(group_id);
+
+CREATE TABLE IF NOT EXISTS payment_reminders (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  target_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  from_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  to_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  settlement_id TEXT,
+  kind TEXT NOT NULL DEFAULT 'due_reminder',
+  amount_cents INTEGER NOT NULL DEFAULT 0,
+  message TEXT NOT NULL,
+  channel TEXT NOT NULL DEFAULT 'manual',
+  sent_by TEXT NOT NULL REFERENCES users(id),
+  dismissed_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_reminders_target ON payment_reminders(target_user_id, dismissed_at);
+CREATE INDEX IF NOT EXISTS idx_payment_reminders_group ON payment_reminders(group_id, created_at);
 
 CREATE TABLE IF NOT EXISTS password_resets (
   id TEXT PRIMARY KEY,

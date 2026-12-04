@@ -64,4 +64,54 @@ void main() {
     expect(csv, contains('2026-11-29,"Tea, Snacks",Food,300.00,INR,150.00,-150.00'));
     expect(csv, contains(',Total balance,,,INR,150.00,-150.00'));
   });
+
+  test('SettlementItem and OverallSummary parse receipt method and paymentReminders', () {
+    final settlement = SettlementItem.fromJson({
+      'id': 's1',
+      'groupId': 'g1',
+      'fromUserId': 'u2',
+      'fromUserName': 'Lijo',
+      'toUserId': 'u1',
+      'toUserName': 'Sanoj',
+      'amountCents': 20000,
+      'method': 'upi',
+      'receiptRef': 'UTR4455',
+      'note': 'Paid via UPI',
+      'createdBy': 'u2',
+      'createdAt': '2026-12-04T09:00:00Z',
+    });
+    expect(settlement.method, 'upi');
+    expect(settlement.receiptRef, 'UTR4455');
+    expect(settlement.createdBy, 'u2');
+
+    final summary = OverallSummary.fromJson({
+      'totalOwedToYouCents': 20000,
+      'totalYouOweCents': 0,
+      'netCents': 20000,
+      'friendBalances': [],
+      'recentActivity': [],
+      'paymentReminders': [
+        {
+          'id': 'r1',
+          'groupId': 'g1',
+          'groupName': 'Office Food Time',
+          'currency': 'INR',
+          'fromUserId': 'u2',
+          'fromUserName': 'Lijo',
+          'toUserId': 'u1',
+          'toUserName': 'Sanoj',
+          'toUpiId': 'sanoj@okicici',
+          'settlementId': 's1',
+          'kind': 'settlement_confirm',
+          'amountCents': 20000,
+          'message': 'Lijo confirmed paying you ₹200.00 via UPI',
+          'channel': 'system',
+          'createdAt': '2026-12-04T09:00:00Z',
+        },
+      ],
+    });
+    expect(summary.paymentReminders.length, 1);
+    expect(summary.paymentReminders.first.kind, 'settlement_confirm');
+    expect(summary.paymentReminders.first.settlementId, 's1');
+  });
 }

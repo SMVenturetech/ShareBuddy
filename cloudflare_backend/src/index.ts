@@ -14,6 +14,7 @@ import {
   ExpenseSplitRow,
   GroupRow,
   PasswordResetRow,
+  PaymentReminderRow,
   PublicUser,
   RecurringBillRow,
   SettlementRow,
@@ -168,6 +169,11 @@ function describeScheduleRule(frequency: string, rule: string): string {
   }
   const day = parseInt(parts[1] || '1', 10) || 1;
   return `Every ${day} of the month`;
+}
+
+function formatCurrencyText(amountCents: number, currency: string): string {
+  const sym = currency === 'INR' ? '₹' : `${currency} `;
+  return `${sym}${(amountCents / 100).toFixed(2)}`;
 }
 
 async function sendResendEmail(
@@ -447,7 +453,10 @@ async function loadGroupDetails(db: D1Database, groupId: string) {
     toUserId: s.to_user_id,
     toUserName: memberNameById.get(s.to_user_id) ?? 'Unknown',
     amountCents: s.amount_cents,
+    method: s.method || 'manual',
+    receiptRef: s.receipt_ref ?? null,
     note: s.note,
+    createdBy: s.created_by,
     createdAt: s.created_at,
   }));
 
@@ -1171,6 +1180,51 @@ export default {
           String(a.nextDueDate ?? '').localeCompare(String(b.nextDueDate ?? ''))
         );
 
+        const remindersRes = await env.DB.prepare(
+          `SELECT pr.*,
+                  g.name AS group_name,
+                  g.currency AS group_currency,
+                  fu.name AS from_user_name,
+                  tu.name AS to_user_name,
+                  tu.upi_id AS to_upi_id
+           FROM payment_reminders pr
+           JOIN groups g ON g.id = pr.group_id
+           JOIN users fu ON fu.id = pr.from_user_id
+           JOIN users tu ON tu.id = pr.to_user_id
+           WHERE pr.target_user_id = ?
+             AND pr.dismissed_at IS NULL
+           ORDER BY pr.created_at DESC
+           LIMIT 30`
+        )
+          .bind(currentUser.id)
+          .all<
+            PaymentReminderRow & {
+              group_name: string;
+              group_currency: string;
+              from_user_name: string;
+              to_user_name: string;
+              to_upi_id: string | null;
+            }
+          >();
+
+        const paymentReminders = remindersRes.results.map((r) => ({
+          id: r.id,
+          groupId: r.group_id,
+          groupName: r.group_name,
+          currency: r.group_currency,
+          fromUserId: r.from_user_id,
+          fromUserName: r.from_user_name,
+          toUserId: r.to_user_id,
+          toUserName: r.to_user_name,
+          toUpiId: r.to_upi_id ?? null,
+          settlementId: r.settlement_id ?? null,
+          kind: r.kind,
+          amountCents: r.amount_cents,
+          message: r.message,
+          channel: r.channel,
+          createdAt: r.created_at,
+        }));
+
         return json({
           totalOwedToYouCents,
           totalYouOweCents,
@@ -1179,6 +1233,7 @@ export default {
           totalMyPaidCents,
           groupSpendStats,
           dueRecurringBills,
+          paymentReminders,
           currencyTotals: Object.fromEntries(perCurrency.entries()),
           friendBalances: Array.from(friendNetMap.values()),
           recentActivity: recentActivity.slice(0, 200),
@@ -1547,12 +1602,18 @@ export default {
           fromUserId?: string;
           toUserId?: string;
           amountCents?: number;
+          method?: string;
+          receiptRef?: string;
           note?: string;
         }>(request);
 
         const fromUserId = body?.fromUserId ?? '';
         const toUserId = body?.toUserId ?? '';
         const amountCents = Math.round(body?.amountCents ?? 0);
+        const rawMethod = (body?.method ?? '').trim().toLowerCase();
+        const method =
+          rawMethod === 'upi' || rawMethod === 'outside' ? rawMethod : 'manual';
+        const receiptRef = (body?.receiptRef ?? '').trim() || null;
         const note = body?.note?.trim() ?? '';
 
         if (!fromUserId || !toUserId || fromUserId === toUserId) {
@@ -1572,13 +1633,278 @@ export default {
         const now = new Date().toISOString();
         await env.DB.prepare(
           `INSERT INTO settlements
-           (id, group_id, from_user_id, to_user_id, amount_cents, note, created_by, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+           (id, group_id, from_user_id, to_user_id, amount_cents, method, receipt_ref, note, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
-          .bind(settlementId, groupId, fromUserId, toUserId, amountCents, note, currentUser.id, now)
+          .bind(
+            settlementId,
+            groupId,
+            fromUserId,
+            toUserId,
+            amountCents,
+            method,
+            receiptRef,
+            note,
+            currentUser.id,
+            now
+          )
           .run();
 
+        // Clear any pending due reminders for this debt now that receipt is confirmed
+        await env.DB.prepare(
+          `UPDATE payment_reminders
+           SET dismissed_at = ?
+           WHERE group_id = ?
+             AND from_user_id = ?
+             AND to_user_id = ?
+             AND kind = 'due_reminder'
+             AND dismissed_at IS NULL`
+        )
+          .bind(now, groupId, fromUserId, toUserId)
+          .run();
+
+        // Option 1: Immediately notify receiver so they have full visibility + 1-tap Undo
+        if (currentUser.id !== toUserId) {
+          const usersRes = await env.DB.prepare(
+            `SELECT id, name, email FROM users WHERE id IN (?, ?) AND password_hash != 'DELETED'`
+          )
+            .bind(fromUserId, toUserId)
+            .all<PublicUser>();
+          const payerUser = usersRes.results.find((u) => u.id === fromUserId);
+          const receiverUser = usersRes.results.find((u) => u.id === toUserId);
+          const payerName = payerUser?.name ?? currentUser.name;
+          const amtText = formatCurrencyText(amountCents, access.group.currency);
+          const viaLabel =
+            method === 'upi' ? 'UPI' : method === 'outside' ? 'Outside' : 'Settlement';
+          const refPart = receiptRef ? ` (Ref: ${receiptRef})` : '';
+          const alertMsg = `${payerName} confirmed paying you ${amtText} via ${viaLabel}${refPart} in ${access.group.name}. Tap Not Received / Undo if there's an issue.`;
+
+          await env.DB.prepare(
+            `INSERT INTO payment_reminders
+             (id, group_id, target_user_id, from_user_id, to_user_id, settlement_id, kind, amount_cents, message, channel, sent_by, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, 'settlement_confirm', ?, ?, 'system', ?, ?)`
+          )
+            .bind(
+              crypto.randomUUID(),
+              groupId,
+              toUserId,
+              fromUserId,
+              toUserId,
+              settlementId,
+              amountCents,
+              alertMsg,
+              currentUser.id,
+              now
+            )
+            .run();
+
+          if (receiverUser?.email && receiverUser.email.includes('@')) {
+            await sendResendEmail(env, {
+              to: [receiverUser.email],
+              subject: `${payerName} marked ${amtText} paid in ${access.group.name}`,
+              text: `Hi ${receiverUser.name},\n\n${alertMsg}\n\nOpen XpenseSplit if you need to undo or review it.`,
+              html: `<p>Hi ${escapeHtml(receiverUser.name)},</p><p>${escapeHtml(alertMsg)}</p><p>Open <strong>XpenseSplit</strong> to review your balance or tap <strong>Not Received / Undo</strong> if needed.</p>`,
+            }).catch(() => ({ ok: false }));
+          }
+        }
+
         return json({ settlementId }, 201);
+      }
+
+      const settlementItemMatch = path.match(/^\/api\/groups\/([^/]+)\/settlements\/([^/]+)$/);
+      if (settlementItemMatch && method === 'DELETE') {
+        const [, groupId, settlementId] = settlementItemMatch;
+        const access = await getGroupAccess(env.DB, groupId, currentUser.id);
+        if (!access || !access.isMember) {
+          return errorJson('You do not have access to this group.', 403);
+        }
+        if (access.group.status === 'completed') {
+          return errorJson('This group is completed. Reopen it before modifying settlements.', 403);
+        }
+
+        const existing = await env.DB.prepare(
+          'SELECT * FROM settlements WHERE id = ? AND group_id = ?'
+        )
+          .bind(settlementId, groupId)
+          .first<SettlementRow>();
+        if (!existing) {
+          return errorJson('Settlement not found.', 404);
+        }
+        const canDelete =
+          existing.to_user_id === currentUser.id ||
+          existing.created_by === currentUser.id ||
+          access.group.created_by === currentUser.id;
+        if (!canDelete) {
+          return errorJson('Only the recipient, recorder, or group creator can undo this settlement.', 403);
+        }
+
+        const now = new Date().toISOString();
+        await env.DB.batch([
+          env.DB.prepare('DELETE FROM settlements WHERE id = ? AND group_id = ?').bind(
+            settlementId,
+            groupId
+          ),
+          env.DB.prepare(
+            `UPDATE payment_reminders
+             SET dismissed_at = ?
+             WHERE settlement_id = ? AND dismissed_at IS NULL`
+          ).bind(now, settlementId),
+        ]);
+
+        // If the receiver marked it Not Received, alert the payer back
+        if (currentUser.id === existing.to_user_id && existing.from_user_id !== currentUser.id) {
+          const amtText = formatCurrencyText(existing.amount_cents, access.group.currency);
+          const msg = `${currentUser.name} marked your ${amtText} settlement in ${access.group.name} as Not Received and reopened the balance.`;
+          await env.DB.prepare(
+            `INSERT INTO payment_reminders
+             (id, group_id, target_user_id, from_user_id, to_user_id, kind, amount_cents, message, channel, sent_by, created_at)
+             VALUES (?, ?, ?, ?, ?, 'due_reminder', ?, ?, 'system', ?, ?)`
+          )
+            .bind(
+              crypto.randomUUID(),
+              groupId,
+              existing.from_user_id,
+              existing.from_user_id,
+              existing.to_user_id,
+              existing.amount_cents,
+              msg,
+              currentUser.id,
+              now
+            )
+            .run();
+        }
+
+        return json({ deleted: true });
+      }
+
+      const remindMatch = path.match(/^\/api\/groups\/([^/]+)\/remind$/);
+      if (remindMatch && method === 'POST') {
+        const groupId = remindMatch[1];
+        const access = await getGroupAccess(env.DB, groupId, currentUser.id);
+        if (!access || !access.isMember) {
+          return errorJson('You do not have access to this group.', 403);
+        }
+        if (access.group.status === 'completed') {
+          return errorJson('This group is completed.', 403);
+        }
+
+        const body = await readBody<{
+          fromUserId?: string;
+          toUserId?: string;
+          amountCents?: number;
+          kind?: string;
+        }>(request);
+        const fromUserId = (body?.fromUserId ?? '').trim();
+        const toUserId = (body?.toUserId ?? '').trim();
+        const amountCents = Math.max(0, Math.round(body?.amountCents ?? 0));
+        const kind = body?.kind === 'upi_nudge' ? 'upi_nudge' : 'due_reminder';
+
+        if (!fromUserId || !toUserId || fromUserId === toUserId) {
+          return errorJson('Valid payer and recipient are required.');
+        }
+        if (
+          !(await isGroupMember(env.DB, groupId, fromUserId)) ||
+          !(await isGroupMember(env.DB, groupId, toUserId))
+        ) {
+          return errorJson('Both users must be group members.');
+        }
+        if (kind === 'due_reminder' && amountCents <= 0) {
+          return errorJson('Pending amount must be greater than zero.');
+        }
+
+        const targetUserId = kind === 'upi_nudge' ? toUserId : fromUserId;
+        const cooldownCutoff = new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString();
+        const recent = await env.DB.prepare(
+          `SELECT id FROM payment_reminders
+           WHERE group_id = ?
+             AND target_user_id = ?
+             AND from_user_id = ?
+             AND to_user_id = ?
+             AND kind = ?
+             AND created_at > ?
+           LIMIT 1`
+        )
+          .bind(groupId, targetUserId, fromUserId, toUserId, kind, cooldownCutoff)
+          .first<{ id: string }>();
+
+        if (recent) {
+          return errorJson('A reminder was already sent recently. Try again in a few hours.', 429);
+        }
+
+        const usersRes = await env.DB.prepare(
+          `SELECT id, name, email, upi_id AS upiId FROM users WHERE id IN (?, ?) AND password_hash != 'DELETED'`
+        )
+          .bind(fromUserId, toUserId)
+          .all<PublicUser>();
+        const fromUser = usersRes.results.find((u) => u.id === fromUserId);
+        const toUser = usersRes.results.find((u) => u.id === toUserId);
+        if (!fromUser || !toUser) {
+          return errorJson('Member account not found.', 404);
+        }
+
+        const amtText = formatCurrencyText(amountCents, access.group.currency);
+        let message = '';
+        let subject = '';
+        let emailRecipient = fromUser;
+
+        if (kind === 'upi_nudge') {
+          emailRecipient = toUser;
+          subject = `Add your UPI ID in XpenseSplit (${access.group.name})`;
+          message = `${fromUser.name} wants to pay you${amountCents > 0 ? ` ${amtText}` : ''} in ${access.group.name}. Add your UPI ID in Profile for instant 1-tap UPI settlement!`;
+        } else if (toUser.upiId && toUser.upiId.trim().length > 0) {
+          subject = `Payment Reminder: ${amtText} due to ${toUser.name} (${access.group.name})`;
+          message = `Reminder: You owe ${toUser.name} ${amtText} in ${access.group.name}. Pay directly via UPI (${toUser.upiId}) and confirm receipt in XpenseSplit.`;
+        } else {
+          subject = `Payment Reminder: ${amtText} due to ${toUser.name} (${access.group.name})`;
+          message = `Reminder: You owe ${toUser.name} ${amtText} in ${access.group.name}. Settle outside (cash/bank) and tap Confirm Receipt in XpenseSplit.`;
+        }
+
+        const now = new Date().toISOString();
+        await env.DB.prepare(
+          `INSERT INTO payment_reminders
+           (id, group_id, target_user_id, from_user_id, to_user_id, kind, amount_cents, message, channel, sent_by, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)`
+        )
+          .bind(
+            crypto.randomUUID(),
+            groupId,
+            targetUserId,
+            fromUserId,
+            toUserId,
+            kind,
+            amountCents,
+            message,
+            currentUser.id,
+            now
+          )
+          .run();
+
+        let emailSent = false;
+        if (emailRecipient.email && emailRecipient.email.includes('@')) {
+          const emailRes = await sendResendEmail(env, {
+            to: [emailRecipient.email],
+            subject,
+            text: `Hi ${emailRecipient.name},\n\n${message}`,
+            html: `<p>Hi ${escapeHtml(emailRecipient.name)},</p><p>${escapeHtml(message)}</p>`,
+          }).catch(() => ({ ok: false }));
+          emailSent = emailRes.ok;
+        }
+
+        return json({ sent: true, emailSent }, 201);
+      }
+
+      const dismissReminderMatch = path.match(/^\/api\/reminders\/([^/]+)\/dismiss$/);
+      if (dismissReminderMatch && method === 'POST') {
+        const reminderId = dismissReminderMatch[1];
+        const now = new Date().toISOString();
+        await env.DB.prepare(
+          `UPDATE payment_reminders
+           SET dismissed_at = ?
+           WHERE id = ? AND target_user_id = ? AND dismissed_at IS NULL`
+        )
+          .bind(now, reminderId, currentUser.id)
+          .run();
+        return json({ dismissed: true });
       }
 
       const recPostMatch = path.match(/^\/api\/groups\/([^/]+)\/recurring\/([^/]+)\/post$/);
@@ -1750,6 +2076,81 @@ export default {
         await env.DB.prepare('UPDATE recurring_bills SET last_notified_date = ? WHERE id = ?')
           .bind(bill.next_due_date, bill.id)
           .run();
+      }
+    }
+
+    // Auto-remind unpaid debts older than 48 hours with no receipt confirmation yet
+    const cutoff48h = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+    const staleGroups = await env.DB.prepare(
+      `SELECT g.id, g.name, g.currency
+       FROM groups g
+       JOIN expenses e ON e.group_id = g.id
+       WHERE COALESCE(g.status, 'active') != 'completed'
+       GROUP BY g.id
+       HAVING MAX(e.created_at) <= ?
+       LIMIT 15`
+    )
+      .bind(cutoff48h)
+      .all<{ id: string; name: string; currency: string }>();
+
+    let autoEmailsSent = 0;
+    for (const g of staleGroups.results) {
+      if (autoEmailsSent >= 10) break;
+      const details = await loadGroupDetails(env.DB, g.id);
+      if (!details || details.simplifiedDebts.length === 0) continue;
+
+      const memberById = new Map(details.members.map((m) => [m.id, m]));
+      for (const debt of details.simplifiedDebts) {
+        if (autoEmailsSent >= 10) break;
+        const recentReminder = await env.DB.prepare(
+          `SELECT id FROM payment_reminders
+           WHERE group_id = ?
+             AND from_user_id = ?
+             AND to_user_id = ?
+             AND kind = 'due_reminder'
+             AND created_at > ?
+           LIMIT 1`
+        )
+          .bind(g.id, debt.fromUserId, debt.toUserId, cutoff48h)
+          .first<{ id: string }>();
+        if (recentReminder) continue;
+
+        const fromUser = memberById.get(debt.fromUserId);
+        const toUser = memberById.get(debt.toUserId);
+        if (!fromUser || !toUser || !fromUser.email.includes('@')) continue;
+
+        const amtText = formatCurrencyText(debt.amountCents, g.currency);
+        const message = toUser.upiId
+          ? `Friendly reminder: You owe ${toUser.name} ${amtText} in ${g.name}. Pay via UPI (${toUser.upiId}) and confirm receipt in XpenseSplit.`
+          : `Friendly reminder: You owe ${toUser.name} ${amtText} in ${g.name}. Settle outside and confirm receipt in XpenseSplit.`;
+
+        const nowIso = new Date().toISOString();
+        await env.DB.prepare(
+          `INSERT INTO payment_reminders
+           (id, group_id, target_user_id, from_user_id, to_user_id, kind, amount_cents, message, channel, sent_by, created_at)
+           VALUES (?, ?, ?, ?, ?, 'due_reminder', ?, ?, 'auto_cron', ?, ?)`
+        )
+          .bind(
+            crypto.randomUUID(),
+            g.id,
+            debt.fromUserId,
+            debt.fromUserId,
+            debt.toUserId,
+            debt.amountCents,
+            message,
+            debt.toUserId,
+            nowIso
+          )
+          .run();
+
+        await sendResendEmail(env, {
+          to: [fromUser.email],
+          subject: `Pending Settlement: ${amtText} for ${g.name}`,
+          text: `Hi ${fromUser.name},\n\n${message}`,
+          html: `<p>Hi ${escapeHtml(fromUser.name)},</p><p>${escapeHtml(message)}</p>`,
+        }).catch(() => ({ ok: false }));
+
+        autoEmailsSent++;
       }
     }
   },

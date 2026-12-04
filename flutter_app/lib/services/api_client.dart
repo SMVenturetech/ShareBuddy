@@ -330,13 +330,48 @@ class ApiClient {
     required String fromUserId,
     required String toUserId,
     required int amountCents,
+    String method = 'manual',
+    String? receiptRef,
     String note = '',
   }) async {
     await _request('POST', '/api/groups/$groupId/settlements', body: {
       'fromUserId': fromUserId,
       'toUserId': toUserId,
       'amountCents': amountCents,
+      'method': method,
+      if (receiptRef != null && receiptRef.trim().isNotEmpty)
+        'receiptRef': receiptRef.trim(),
       'note': note,
     });
+  }
+
+  Future<void> deleteSettlement({
+    required String groupId,
+    required String settlementId,
+  }) async {
+    await _request('DELETE', '/api/groups/$groupId/settlements/$settlementId');
+  }
+
+  Future<({bool sent, bool emailSent})> sendPaymentReminder({
+    required String groupId,
+    required String fromUserId,
+    required String toUserId,
+    required int amountCents,
+    String kind = 'due_reminder',
+  }) async {
+    final data = await _request('POST', '/api/groups/$groupId/remind', body: {
+      'fromUserId': fromUserId,
+      'toUserId': toUserId,
+      'amountCents': amountCents,
+      'kind': kind,
+    });
+    return (
+      sent: data['sent'] == true,
+      emailSent: data['emailSent'] == true,
+    );
+  }
+
+  Future<void> dismissReminder(String reminderId) async {
+    await _request('POST', '/api/reminders/$reminderId/dismiss');
   }
 }

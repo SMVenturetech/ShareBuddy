@@ -686,6 +686,39 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                             ),
                           ],
                         ),
+                        if (isCircle)
+                          Builder(builder: (_) {
+                            final selectedPayerId = _paidBy ?? activeDetail.members.first.id;
+                            final payer = activeDetail.members
+                                .where((m) => m.id == selectedPayerId)
+                                .firstOrNull;
+                            if (payer == null ||
+                                (payer.upiId != null && payer.upiId!.trim().isNotEmpty)) {
+                              return const SizedBox.shrink();
+                            }
+                            final tip = payer.id == widget.currentUserId
+                                ? 'Tip: Add your UPI ID in Profile so circle members can pay you right after expenses are split.'
+                                : 'Tip: ${payer.shortName} has not added a UPI ID yet — easy to pay via UPI once they add it.';
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: colors.violetBg,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: colors.violetBorder),
+                                ),
+                                child: Text(
+                                  tip,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: colors.violetText,
+                                  ),
+                                ),
+                              ),
+                            );
+                          }),
                         const SizedBox(height: 20),
 
                         // Step 1: Select Users Involved

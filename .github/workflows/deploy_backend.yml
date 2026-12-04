@@ -75,6 +75,8 @@ jobs:
           migrate_col groups status "ALTER TABLE groups ADD COLUMN status TEXT NOT NULL DEFAULT 'active';"
           migrate_col groups completed_at "ALTER TABLE groups ADD COLUMN completed_at TEXT;"
           migrate_col groups completed_by "ALTER TABLE groups ADD COLUMN completed_by TEXT;"
+          migrate_col settlements method "ALTER TABLE settlements ADD COLUMN method TEXT NOT NULL DEFAULT 'manual';"
+          migrate_col settlements receipt_ref "ALTER TABLE settlements ADD COLUMN receipt_ref TEXT;"
 
       - name: Sync Worker Secret & Deploy
         working-directory: ./cloudflare_backend

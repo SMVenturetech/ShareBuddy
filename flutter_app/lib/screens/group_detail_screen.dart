@@ -266,6 +266,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
     String? fromUserId,
     String? toUserId,
     int? suggestedCents,
+    bool autoLaunchUpi = false,
   }) async {
     final otherMembers = detail.members.where((m) => m.id != currentUserId).toList();
     if (otherMembers.isEmpty) {
@@ -307,11 +308,194 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
       initialFromUserId: fromUserId,
       initialToUserId: toUserId,
       suggestedCents: suggestedCents,
+      autoLaunchUpi: autoLaunchUpi,
     );
 
     if (settled == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Settlement recorded!')),
+        const SnackBar(content: Text('Receipt confirmed & balance settled!')),
+      );
+    }
+  }
+
+  Future<void> _sendDebtReminder(
+    GroupDetail detail,
+    SimplifiedDebt debt,
+  ) async {
+    try {
+      final res = await ref.read(apiClientProvider).sendPaymentReminder(
+            groupId: detail.group.id,
+            fromUserId: debt.fromUserId,
+            toUserId: debt.toUserId,
+            amountCents: debt.amountCents,
+          );
+      ref.invalidate(summaryProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              res.emailSent
+                  ? 'Reminder sent to ${debt.fromUserName} (App + Email)!'
+                  : 'In-app reminder sent to ${debt.fromUserName}!',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    }
+  }
+
+  Future<void> _shareReminderToWhatsApp(
+    GroupDetail detail,
+    SimplifiedDebt debt,
+    AppUser? receiver,
+    String currency,
+  ) async {
+    final amt = formatCents(debt.amountCents, currency: currency);
+    final upi = receiver?.upiId?.trim() ?? '';
+    final lines = [
+      'Hi ${debt.fromUserName}, gentle reminder for ${detail.group.name}:',
+      'Pending: $amt to ${debt.toUserName}.',
+      if (upi.isNotEmpty)
+        'Pay via UPI: $upi'
+      else
+        'Please settle outside and confirm receipt in XpenseSplit.',
+    ];
+    final uri = Uri.https('wa.me', '/', {'text': lines.join('\n')});
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  Future<void> _undoSettlement(GroupDetail detail, SettlementItem s, String currency) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Not Received / Undo?'),
+        content: Text(
+          'Remove ${s.fromUserName} → ${s.toUserName} (${formatCents(s.amountCents, currency: currency)}) settlement and reopen this balance?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep Settled'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Not Received / Undo'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await ref.read(apiClientProvider).deleteSettlement(
+            groupId: detail.group.id,
+            settlementId: s.id,
+          );
+      ref.invalidate(groupDetailProvider(detail.group.id));
+      ref.invalidate(groupsProvider);
+      ref.invalidate(summaryProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Settlement undone and balance reopened.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    }
+  }
+
+  Future<void> _quickAddMyUpiDialog(AppUser user, String groupId) async {
+    final upiCtrl = TextEditingController(text: user.upiId ?? '');
+    String? err;
+    bool saving = false;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Add Your Primary UPI ID'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Makes it 1-tap easy for circle members to pay you right after expenses are split.',
+                style: TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: upiCtrl,
+                autofocus: true,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(
+                  labelText: 'Primary UPI ID',
+                  hintText: 'e.g. sanoj@okicici',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              if (err != null) ...[
+                const SizedBox(height: 8),
+                Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx, false),
+              child: const Text('Later'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final val = upiCtrl.text.trim();
+                      if (!RegExp(r'^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$').hasMatch(val)) {
+                        setDialogState(
+                          () => err = 'Enter a valid UPI ID (e.g. name@okicici).',
+                        );
+                        return;
+                      }
+                      setDialogState(() {
+                        saving = true;
+                        err = null;
+                      });
+                      try {
+                        await ref.read(authProvider.notifier).updateProfile(
+                              name: user.name,
+                              upiId: val,
+                              updateUpi: true,
+                            );
+                        ref.invalidate(groupDetailProvider(groupId));
+                        ref.invalidate(groupsProvider);
+                        ref.invalidate(summaryProvider);
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        setDialogState(() {
+                          saving = false;
+                          err = e.toString();
+                        });
+                      }
+                    },
+              child: Text(saving ? 'Saving...' : 'Save UPI ID'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('UPI ID saved! Circle members can now pay you via UPI.')),
       );
     }
   }
@@ -924,6 +1108,55 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                     ),
                   ),
 
+                if (detail.group.isCircle &&
+                    !isCompleted &&
+                    currentUser != null &&
+                    (currentUser.upiId == null || currentUser.upiId!.trim().isEmpty))
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: colors.violetBg,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: colors.violetBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.qr_code_2_rounded, size: 20, color: colors.violetText),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Add your UPI ID so circle members can pay you in 1 tap right after expenses are split.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: colors.violetText,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            onPressed: () => _quickAddMyUpiDialog(currentUser, detail.group.id),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppPalette.violet600,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              minimumSize: Size.zero,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            child: const Text(
+                              'Add UPI ID',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
                 // Sub-navigation Pills
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
@@ -1265,7 +1498,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
               children: [
                 for (var i = 0; i < detail.settlements.length; i++) ...[
                   if (i > 0) Divider(height: 1, color: colors.divider),
-                  _buildSettlementRow(detail.settlements[i], currency),
+                  _buildSettlementRow(detail, detail.settlements[i], currentUserId, currency),
                 ],
               ],
             ),
@@ -1736,8 +1969,28 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
     );
   }
 
-  Widget _buildSettlementRow(SettlementItem s, String currency) {
+  Widget _buildSettlementRow(
+    GroupDetail detail,
+    SettlementItem s,
+    String? currentUserId,
+    String currency,
+  ) {
     final colors = AppColors.of(context);
+    final canUndo = !detail.group.isCompleted &&
+        currentUserId != null &&
+        (currentUserId == s.toUserId ||
+            currentUserId == s.createdBy ||
+            currentUserId == detail.group.createdBy);
+    final methodLabel = s.method == 'upi'
+        ? 'UPI'
+        : s.method == 'outside'
+            ? 'Outside'
+            : null;
+    final subtitleParts = <String>[
+      if (s.note.isNotEmpty) s.note else formatRelativeDate(s.createdAt),
+      if (s.receiptRef != null && s.receiptRef!.isNotEmpty) 'Ref: ${s.receiptRef}',
+    ];
+
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Row(
@@ -1750,35 +2003,85 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: colors.emeraldBorder),
             ),
-            child: const Icon(Icons.credit_card_rounded, size: 20, color: AppPalette.emerald600),
+            child: Icon(
+              s.method == 'upi'
+                  ? Icons.account_balance_wallet_rounded
+                  : Icons.credit_card_rounded,
+              size: 20,
+              color: AppPalette.emerald600,
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '${s.fromUserName} paid ${s.toUserName}',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: colors.textPrimary,
-                  ),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        '${s.fromUserName} paid ${s.toUserName}',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    if (methodLabel != null) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: s.method == 'upi' ? colors.emeraldBg : colors.pillBg,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          methodLabel,
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: s.method == 'upi' ? colors.emeraldText : colors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 Text(
-                  s.note.isNotEmpty ? s.note : formatRelativeDate(s.createdAt),
+                  subtitleParts.join(' • '),
                   style: TextStyle(fontSize: 12, color: colors.textMuted),
                 ),
               ],
             ),
           ),
-          Text(
-            formatCents(s.amountCents, currency: currency),
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: AppPalette.emerald600,
-            ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                formatCents(s.amountCents, currency: currency),
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: AppPalette.emerald600,
+                ),
+              ),
+              if (canUndo)
+                GestureDetector(
+                  onTap: () => _undoSettlement(detail, s, currency),
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      currentUserId == s.toUserId ? 'Not received?' : 'Undo',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: colors.dangerText,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ],
       ),
@@ -1834,74 +2137,168 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
               children: [
                 for (var i = 0; i < detail.simplifiedDebts.length; i++) ...[
                   if (i > 0) Divider(height: 1, color: colors.divider),
-                  Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Row(
-                      children: [
-                        UserAvatar(
-                          userId: detail.simplifiedDebts[i].fromUserId,
-                          name: detail.simplifiedDebts[i].fromUserName,
-                          avatarBytes: memberMap[detail.simplifiedDebts[i].fromUserId]?.avatarBytes,
-                          size: 40,
-                          radius: 14,
-                          fontSize: 12,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                  Builder(builder: (_) {
+                    final d = detail.simplifiedDebts[i];
+                    final receiver = memberMap[d.toUserId];
+                    final hasReceiverUpi = (receiver?.upiId ?? '').trim().isNotEmpty;
+                    final isPayer = currentUserId == d.fromUserId;
+                    final isReceiver = currentUserId == d.toUserId;
+                    final involvesMe = isPayer || isReceiver;
+                    final targetId = isPayer ? d.toUserId : d.fromUserId;
+
+                    return Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
                             children: [
-                              Text(
-                                '${detail.simplifiedDebts[i].fromUserName} owes ${detail.simplifiedDebts[i].toUserName}',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                  color: colors.textPrimary,
-                                ),
+                              UserAvatar(
+                                userId: d.fromUserId,
+                                name: d.fromUserName,
+                                avatarBytes: memberMap[d.fromUserId]?.avatarBytes,
+                                size: 40,
+                                radius: 14,
+                                fontSize: 12,
                               ),
-                              Text(
-                                formatCents(detail.simplifiedDebts[i].amountCents,
-                                    currency: currency),
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppPalette.amber600,
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${d.fromUserName} owes ${d.toUserName}',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: colors.textPrimary,
+                                      ),
+                                    ),
+                                    Text(
+                                      formatCents(d.amountCents, currency: currency),
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppPalette.amber600,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      hasReceiverUpi
+                                          ? 'UPI ready: ${receiver!.upiId}'
+                                          : 'No UPI ID saved — settle outside & confirm receipt',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: hasReceiverUpi
+                                            ? colors.emeraldText
+                                            : colors.textMuted,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
                           ),
-                        ),
-                        if (currentUserId != null && !isCompleted)
-                          TextButton(
-                            onPressed: () {
-                              final d = detail.simplifiedDebts[i];
-                              final involvesMe =
-                                  d.fromUserId == currentUserId || d.toUserId == currentUserId;
-                              final targetId =
-                                  d.fromUserId == currentUserId ? d.toUserId : d.fromUserId;
-                              _openSettleSheet(
-                                detail,
-                                currentUserId,
-                                targetUserId: involvesMe ? targetId : null,
-                                fromUserId: involvesMe ? null : d.fromUserId,
-                                toUserId: involvesMe ? null : d.toUserId,
-                                suggestedCents: d.amountCents,
-                              );
-                            },
-                            style: TextButton.styleFrom(
-                              backgroundColor: colors.emeraldBg,
-                              foregroundColor: colors.emeraldText,
-                              shape:
-                                  RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          if (currentUserId != null && !isCompleted) ...[
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              alignment: WrapAlignment.end,
+                              children: [
+                                if (isPayer && hasReceiverUpi)
+                                  FilledButton.icon(
+                                    onPressed: () => _openSettleSheet(
+                                      detail,
+                                      currentUserId,
+                                      targetUserId: d.toUserId,
+                                      suggestedCents: d.amountCents,
+                                      autoLaunchUpi: true,
+                                    ),
+                                    icon: const Icon(Icons.account_balance_wallet_rounded, size: 15),
+                                    label: const Text(
+                                      'Pay via UPI',
+                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                    ),
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: AppPalette.emerald600,
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                      minimumSize: Size.zero,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(11),
+                                      ),
+                                    ),
+                                  ),
+                                if (!isPayer) ...[
+                                  OutlinedButton.icon(
+                                    onPressed: () => _sendDebtReminder(detail, d),
+                                    icon: const Icon(Icons.notifications_active_outlined, size: 14),
+                                    label: const Text(
+                                      'Remind',
+                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: colors.textSecondary,
+                                      side: BorderSide(color: colors.border),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                      minimumSize: Size.zero,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(11),
+                                      ),
+                                    ),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: () =>
+                                        _shareReminderToWhatsApp(detail, d, receiver, currency),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: colors.emeraldText,
+                                      side: BorderSide(color: colors.emeraldBorder),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                      minimumSize: Size.zero,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(11),
+                                      ),
+                                    ),
+                                    child: const Text(
+                                      'WhatsApp',
+                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                                ],
+                                TextButton(
+                                  onPressed: () => _openSettleSheet(
+                                    detail,
+                                    currentUserId,
+                                    targetUserId: involvesMe ? targetId : null,
+                                    fromUserId: involvesMe ? null : d.fromUserId,
+                                    toUserId: involvesMe ? null : d.toUserId,
+                                    suggestedCents: d.amountCents,
+                                  ),
+                                  style: TextButton.styleFrom(
+                                    backgroundColor: colors.emeraldBg,
+                                    foregroundColor: colors.emeraldText,
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                    minimumSize: Size.zero,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(11),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    isPayer && !hasReceiverUpi
+                                        ? 'Settle Outside'
+                                        : 'Confirm Receipt',
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ],
                             ),
-                            child: const Text(
-                              'Settle',
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
+                          ],
+                        ],
+                      ),
+                    );
+                  }),
                 ],
               ],
             ),
@@ -2173,7 +2570,9 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                     ),
                   ),
                   subtitle: Text(
-                    detail.members[i].email,
+                    (detail.members[i].upiId != null && detail.members[i].upiId!.isNotEmpty)
+                        ? '${detail.members[i].email} • UPI: ${detail.members[i].upiId}'
+                        : '${detail.members[i].email} • No UPI ID yet',
                     style: TextStyle(fontSize: 12, color: colors.textMuted),
                   ),
                 ),
