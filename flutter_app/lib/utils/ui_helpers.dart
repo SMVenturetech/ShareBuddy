@@ -386,6 +386,65 @@ String groupEmojiFor(String name, String id) {
   return emojis[hash % emojis.length];
 }
 
+class GroupAvatar extends StatelessWidget {
+  final String groupId;
+  final String name;
+  final bool isCircle;
+  final Uint8List? avatarBytes;
+  final double size;
+  final double radius;
+  final double emojiSize;
+  final bool translucentFallback;
+
+  const GroupAvatar({
+    super.key,
+    required this.groupId,
+    required this.name,
+    this.isCircle = false,
+    this.avatarBytes,
+    this.size = 44,
+    this.radius = 14,
+    this.emojiSize = 20,
+    this.translucentFallback = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (avatarBytes != null) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Image.memory(
+          avatarBytes!,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+        ),
+      );
+    }
+    final grad = isCircle
+        ? const [AppPalette.violet700, AppPalette.indigo600]
+        : groupGradientFor(groupId);
+    final emoji = isCircle ? '🔄' : groupEmojiFor(name, groupId);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: translucentFallback ? Colors.white.withOpacity(0.2) : null,
+        gradient: translucentFallback
+            ? null
+            : LinearGradient(
+                colors: grad,
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+        borderRadius: BorderRadius.circular(radius),
+      ),
+      alignment: Alignment.center,
+      child: Text(emoji, style: TextStyle(fontSize: emojiSize)),
+    );
+  }
+}
+
 String formatRelativeDate(String rawDate) {
   if (rawDate.isEmpty) return '';
   final parsed = DateTime.tryParse(rawDate);

@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS groups (
   status TEXT NOT NULL DEFAULT 'active',
   completed_at TEXT,
   completed_by TEXT,
+  avatar_data TEXT,
   created_at TEXT NOT NULL
 );
 

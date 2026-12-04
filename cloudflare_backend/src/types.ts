@@ -56,6 +56,7 @@ export interface GroupRow {
   status?: string;
   completed_at?: string | null;
   completed_by?: string | null;
+  avatar_data?: string | null;
   created_at: string;
 }
 

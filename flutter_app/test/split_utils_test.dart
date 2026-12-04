@@ -125,4 +125,21 @@ void main() {
     expect(formatWhatsAppDigits('+91-98765-43210'), '919876543210');
     expect(formatWhatsAppDigits('12345'), isNull);
   });
+
+  test('GroupSummary decodes optional base64 avatarData into avatarBytes', () {
+    final g = GroupSummary.fromJson({
+      'id': 'g9',
+      'name': 'Goa Trip',
+      'currency': 'INR',
+      'inviteCode': 'GOA123',
+      'createdBy': 'u1',
+      'groupType': 'trip',
+      'avatarData': 'AQID',
+      'createdAt': '2026-12-04T00:00:00Z',
+      'memberCount': 3,
+      'myNetCents': 0,
+    });
+    expect(g.avatarData, 'AQID');
+    expect(g.avatarBytes, [1, 2, 3]);
+  });
 }

@@ -224,13 +224,31 @@ class ApiClient {
     required String name,
     required String currency,
     String groupType = 'trip',
+    String? avatarData,
   }) async {
     final data = await _request(
       'POST',
       '/api/groups',
-      body: {'name': name, 'currency': currency, 'groupType': groupType},
+      body: {
+        'name': name,
+        'currency': currency,
+        'groupType': groupType,
+        if (avatarData != null && avatarData.isNotEmpty) 'avatarData': avatarData,
+      },
     );
     return GroupSummary.fromJson(data['group'] as Map<String, dynamic>);
+  }
+
+  Future<void> updateGroup({
+    required String groupId,
+    String? name,
+    String? avatarData,
+    bool updateAvatar = false,
+  }) async {
+    final body = <String, dynamic>{};
+    if (name != null) body['name'] = name;
+    if (updateAvatar) body['avatarData'] = avatarData;
+    await _request('PUT', '/api/groups/$groupId', body: body);
   }
 
   Future<void> joinGroupByCode(String inviteCode) async {

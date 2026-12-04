@@ -49,6 +49,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final nameCtrl = TextEditingController();
     String currency = 'INR';
     String groupType = 'trip';
+    String? avatarData;
+    Uint8List? previewBytes;
     bool busy = false;
     String? err;
 
@@ -64,6 +66,72 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  Row(
+                    children: [
+                      GroupAvatar(
+                        groupId: 'new_${nameCtrl.text.trim()}',
+                        name: nameCtrl.text.trim().isEmpty ? 'Group' : nameCtrl.text.trim(),
+                        isCircle: isCircle,
+                        avatarBytes: previewBytes,
+                        size: 52,
+                        radius: 16,
+                        emojiSize: 22,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: busy
+                                  ? null
+                                  : () async {
+                                      try {
+                                        final picked = await ImagePicker().pickImage(
+                                          source: ImageSource.gallery,
+                                          maxWidth: 180,
+                                          maxHeight: 180,
+                                          imageQuality: 65,
+                                        );
+                                        if (picked == null) return;
+                                        final bytes = await picked.readAsBytes();
+                                        setDialogState(() {
+                                          previewBytes = bytes;
+                                          avatarData = base64Encode(bytes);
+                                          err = null;
+                                        });
+                                      } catch (e) {
+                                        setDialogState(() => err = 'Could not load photo: $e');
+                                      }
+                                    },
+                              icon: const Icon(Icons.add_a_photo_outlined, size: 15),
+                              label: Text(
+                                previewBytes == null ? 'Group Photo' : 'Change',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              ),
+                            ),
+                            if (previewBytes != null)
+                              TextButton(
+                                onPressed: busy
+                                    ? null
+                                    : () => setDialogState(() {
+                                          previewBytes = null;
+                                          avatarData = null;
+                                        }),
+                                child: const Text('Remove',
+                                    style: TextStyle(fontSize: 12, color: Colors.red)),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
                   SegmentedButton<String>(
                     segments: const [
                       ButtonSegment(
@@ -143,6 +211,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 name: nameCtrl.text.trim(),
                                 currency: currency,
                                 groupType: groupType,
+                                avatarData: avatarData,
                               );
                           await _refreshAll();
                           if (ctx.mounted) Navigator.pop(ctx);
@@ -1874,23 +1943,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                     ),
                                   );
                                 },
-                                leading: Container(
-                                  width: 42,
-                                  height: 42,
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      colors: groupGradientFor(completedGroups[i].id),
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                    ),
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: Text(
-                                    groupEmojiFor(
-                                        completedGroups[i].name, completedGroups[i].id),
-                                    style: const TextStyle(fontSize: 18),
-                                  ),
+                                leading: GroupAvatar(
+                                  groupId: completedGroups[i].id,
+                                  name: completedGroups[i].name,
+                                  isCircle: completedGroups[i].isCircle,
+                                  avatarBytes: completedGroups[i].avatarBytes,
+                                  size: 42,
+                                  radius: 14,
+                                  emojiSize: 18,
                                 ),
                                 title: Text(
                                   completedGroups[i].name,
@@ -1967,10 +2027,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   Widget _buildGroupCard(GroupSummary g, AppColors colors) {
     final isCircle = g.isCircle;
-    final grad = isCircle
-        ? const [AppPalette.violet700, AppPalette.indigo600]
-        : groupGradientFor(g.id);
-    final emoji = isCircle ? '🔄' : groupEmojiFor(g.name, g.id);
     final bal = g.myNetCents;
 
     return InkWell(
@@ -1998,19 +2054,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: grad,
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(emoji, style: const TextStyle(fontSize: 20)),
+                GroupAvatar(
+                  groupId: g.id,
+                  name: g.name,
+                  isCircle: isCircle,
+                  avatarBytes: g.avatarBytes,
+                  size: 44,
+                  radius: 14,
+                  emojiSize: 20,
                 ),
                 SizedBox(
                   width: 68,

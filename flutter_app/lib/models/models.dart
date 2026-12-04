@@ -68,6 +68,8 @@ class GroupSummary {
   final String? completedAt;
   final String? completedBy;
   final String? completedByName;
+  final String? avatarData;
+  final Uint8List? avatarBytes;
   final String createdAt;
   final int memberCount;
   final int recurringCount;
@@ -77,7 +79,7 @@ class GroupSummary {
   final int myPaidCents;
   final List<AppUser> members;
 
-  const GroupSummary({
+  GroupSummary({
     required this.id,
     required this.name,
     required this.currency,
@@ -89,6 +91,7 @@ class GroupSummary {
     this.completedAt,
     this.completedBy,
     this.completedByName,
+    this.avatarData,
     required this.createdAt,
     required this.memberCount,
     this.recurringCount = 0,
@@ -97,7 +100,7 @@ class GroupSummary {
     this.myShareCents = 0,
     this.myPaidCents = 0,
     this.members = const [],
-  });
+  }) : avatarBytes = decodeAvatarBytes(avatarData);
 
   bool get isCompleted => status == 'completed';
   bool get isCircle => groupType == 'circle';
@@ -116,6 +119,7 @@ class GroupSummary {
       completedAt: json['completedAt'] as String?,
       completedBy: json['completedBy'] as String?,
       completedByName: json['completedByName'] as String?,
+      avatarData: json['avatarData'] as String?,
       createdAt: (json['createdAt'] as String?) ?? '',
       memberCount: (json['memberCount'] as num?)?.toInt() ?? 1,
       recurringCount: (json['recurringCount'] as num?)?.toInt() ?? 0,

@@ -517,6 +517,7 @@ async function loadGroupDetails(db: D1Database, groupId: string) {
       completedAt: group.completed_at ?? null,
       completedBy: group.completed_by ?? null,
       completedByName: group.completed_by ? memberNameById.get(group.completed_by) ?? null : null,
+      avatarData: group.avatar_data ?? null,
       createdAt: group.created_at,
     },
     members,
@@ -1005,6 +1006,7 @@ export default {
               status: g.status || 'active',
               completedAt: g.completed_at ?? null,
               completedBy: g.completed_by ?? null,
+              avatarData: g.avatar_data ?? null,
               createdAt: g.created_at,
               memberCount: details?.members.length ?? 1,
               recurringCount: details?.recurringBills.length ?? 0,
@@ -1284,10 +1286,18 @@ export default {
           name?: string;
           currency?: string;
           groupType?: string;
+          avatarData?: string | null;
         }>(request);
         const name = body?.name?.trim() ?? '';
         const currency = (body?.currency?.trim().toUpperCase() || 'INR').slice(0, 5);
         const groupType = body?.groupType === 'circle' ? 'circle' : 'trip';
+        let avatarData: string | null = null;
+        if (typeof body?.avatarData === 'string' && body.avatarData.trim().length > 0) {
+          if (body.avatarData.length > 55_000) {
+            return errorJson('Group photo is too large. Please pick a smaller image.');
+          }
+          avatarData = body.avatarData;
+        }
 
         if (name.length < 2) return errorJson('Group name must be at least 2 characters.');
 
@@ -1297,8 +1307,8 @@ export default {
 
         await env.DB.batch([
           env.DB.prepare(
-            'INSERT INTO groups (id, name, currency, invite_code, created_by, group_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-          ).bind(groupId, name, currency, inviteCode, currentUser.id, groupType, now),
+            'INSERT INTO groups (id, name, currency, invite_code, created_by, group_type, avatar_data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          ).bind(groupId, name, currency, inviteCode, currentUser.id, groupType, avatarData, now),
           env.DB.prepare(
             'INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)'
           ).bind(groupId, currentUser.id, now),
@@ -1313,6 +1323,7 @@ export default {
               inviteCode,
               createdBy: currentUser.id,
               groupType,
+              avatarData,
               createdAt: now,
               memberCount: 1,
               myNetCents: 0,
@@ -1364,6 +1375,45 @@ export default {
         const details = await loadGroupDetails(env.DB, groupId);
         if (!details) return errorJson('Group not found.', 404);
         return json(details);
+      }
+      if (groupMatch && method === 'PUT') {
+        const groupId = groupMatch[1];
+        const access = await getGroupAccess(env.DB, groupId, currentUser.id);
+        if (!access) return errorJson('Group not found.', 404);
+        if (!access.isMember) return errorJson('You do not have access to this group.', 403);
+        if (access.group.status === 'completed') {
+          return errorJson('This group is completed. Reopen it before editing.', 403);
+        }
+
+        const body = await readBody<{
+          name?: string;
+          avatarData?: string | null;
+        }>(request);
+
+        let name = access.group.name;
+        if (typeof body?.name === 'string') {
+          const trimmed = body.name.trim();
+          if (trimmed.length < 2) return errorJson('Group name must be at least 2 characters.');
+          name = trimmed;
+        }
+
+        let avatarData: string | null = access.group.avatar_data ?? null;
+        if (body && 'avatarData' in body) {
+          if (body.avatarData === null || body.avatarData === '') {
+            avatarData = null;
+          } else if (typeof body.avatarData === 'string') {
+            if (body.avatarData.length > 55_000) {
+              return errorJson('Group photo is too large. Please pick a smaller image.');
+            }
+            avatarData = body.avatarData;
+          }
+        }
+
+        await env.DB.prepare('UPDATE groups SET name = ?, avatar_data = ? WHERE id = ?')
+          .bind(name, avatarData, groupId)
+          .run();
+
+        return json({ group: { id: groupId, name, avatarData } });
       }
 
       const completeMatch = path.match(/^\/api\/groups\/([^/]+)\/complete$/);

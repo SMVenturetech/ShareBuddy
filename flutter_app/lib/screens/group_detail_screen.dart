@@ -1,7 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
@@ -505,6 +508,121 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
     }
   }
 
+  Future<void> _openEditGroupPhotoSheet(GroupDetail detail) async {
+    String? avatarData = detail.group.avatarData;
+    Uint8List? previewBytes = detail.group.avatarBytes;
+    bool saving = false;
+    String? err;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('${detail.group.name} Photo'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              GroupAvatar(
+                groupId: detail.group.id,
+                name: detail.group.name,
+                isCircle: detail.group.isCircle,
+                avatarBytes: previewBytes,
+                size: 84,
+                radius: 24,
+                emojiSize: 36,
+              ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            try {
+                              final picked = await ImagePicker().pickImage(
+                                source: ImageSource.gallery,
+                                maxWidth: 180,
+                                maxHeight: 180,
+                                imageQuality: 65,
+                              );
+                              if (picked == null) return;
+                              final bytes = await picked.readAsBytes();
+                              setDialogState(() {
+                                previewBytes = bytes;
+                                avatarData = base64Encode(bytes);
+                                err = null;
+                              });
+                            } catch (e) {
+                              setDialogState(() => err = 'Could not load photo: $e');
+                            }
+                          },
+                    icon: const Icon(Icons.photo_library_outlined, size: 17),
+                    label: const Text('Choose Photo'),
+                  ),
+                  if (previewBytes != null) ...[
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: saving
+                          ? null
+                          : () => setDialogState(() {
+                                previewBytes = null;
+                                avatarData = null;
+                              }),
+                      child: const Text('Remove', style: TextStyle(color: Colors.red)),
+                    ),
+                  ],
+                ],
+              ),
+              if (err != null) ...[
+                const SizedBox(height: 8),
+                Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        saving = true;
+                        err = null;
+                      });
+                      try {
+                        await ref.read(apiClientProvider).updateGroup(
+                              groupId: detail.group.id,
+                              avatarData: avatarData,
+                              updateAvatar: true,
+                            );
+                        ref.invalidate(groupDetailProvider(detail.group.id));
+                        ref.invalidate(groupsProvider);
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        setDialogState(() {
+                          saving = false;
+                          err = e.toString();
+                        });
+                      }
+                    },
+              child: Text(saving ? 'Saving...' : 'Save Photo'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Group photo updated!')),
+      );
+    }
+  }
+
   Future<void> _launchWhatsAppMessage(
     String text, {
     String? phone,
@@ -844,7 +962,6 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
         final gradient = isCircle
             ? const [AppPalette.violet700, AppPalette.indigo600]
             : groupGradientFor(detail.group.id);
-        final emoji = isCircle ? '🔄' : groupEmojiFor(detail.group.name, detail.group.id);
         final isCompleted = detail.group.isCompleted;
         final isCreator = currentUser?.id == detail.group.createdBy;
         final myNet = detail.balances
@@ -1005,15 +1122,47 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                       const SizedBox(height: 18),
                       Row(
                         children: [
-                          Container(
-                            width: 56,
-                            height: 56,
-                            decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.2),
-                              borderRadius: BorderRadius.circular(18),
+                          GestureDetector(
+                            onTap: isCompleted ? null : () => _openEditGroupPhotoSheet(detail),
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                GroupAvatar(
+                                  groupId: detail.group.id,
+                                  name: detail.group.name,
+                                  isCircle: isCircle,
+                                  avatarBytes: detail.group.avatarBytes,
+                                  size: 56,
+                                  radius: 18,
+                                  emojiSize: 28,
+                                  translucentFallback: true,
+                                ),
+                                if (!isCompleted)
+                                  Positioned(
+                                    right: -4,
+                                    bottom: -4,
+                                    child: Container(
+                                      width: 22,
+                                      height: 22,
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        shape: BoxShape.circle,
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Colors.black.withOpacity(0.18),
+                                            blurRadius: 4,
+                                          ),
+                                        ],
+                                      ),
+                                      child: Icon(
+                                        Icons.camera_alt_rounded,
+                                        size: 12,
+                                        color: accentColor,
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
-                            alignment: Alignment.center,
-                            child: Text(emoji, style: const TextStyle(fontSize: 28)),
                           ),
                           const SizedBox(width: 14),
                           Expanded(
