@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 class AppPalette {
   static const slate50 = Color(0xFFF8FAFC);
@@ -479,4 +481,89 @@ String computeRecurringPreviewDate(String frequency, String rule) {
     cand = DateTime(nextYear, nextMonth, day);
   }
   return DateFormat('MMM d, yyyy').format(cand);
+}
+
+String buildUpiQrPayload({
+  required String upiId,
+  required String name,
+  String currency = 'INR',
+}) {
+  return 'upi://pay?pa=${Uri.encodeComponent(upiId.trim())}&pn=${Uri.encodeComponent(name.trim())}&cu=${Uri.encodeComponent(currency)}';
+}
+
+String? formatWhatsAppDigits(String? raw, {String defaultCountryCode = '91'}) {
+  final digits = (raw ?? '').replaceAll(RegExp(r'\D'), '');
+  if (digits.length < 10 || digits.length > 15) return null;
+  if (digits.length == 10) return '$defaultCountryCode$digits';
+  return digits;
+}
+
+Future<void> showUpiQrDialog({
+  required BuildContext context,
+  required String upiId,
+  required String name,
+  String currency = 'INR',
+  String? subtitle,
+}) async {
+  final cleanUpi = upiId.trim();
+  if (cleanUpi.isEmpty) return;
+  final payload = buildUpiQrPayload(upiId: cleanUpi, name: name, currency: currency);
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(
+        'Scan & Pay $name',
+        textAlign: TextAlign.center,
+        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: AppPalette.slate200),
+            ),
+            child: QrImageView(
+              data: payload,
+              version: QrVersions.auto,
+              size: 200,
+              backgroundColor: Colors.white,
+            ),
+          ),
+          const SizedBox(height: 12),
+          SelectableText(
+            cleanUpi,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            subtitle ?? 'Scan with GPay, PhonePe, Paytm, or CRED',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 12, color: AppPalette.slate500),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton.icon(
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: cleanUpi));
+            if (ctx.mounted) {
+              ScaffoldMessenger.of(ctx).showSnackBar(
+                SnackBar(content: Text('Copied UPI ID: $cleanUpi')),
+              );
+            }
+          },
+          icon: const Icon(Icons.copy_rounded, size: 16),
+          label: const Text('Copy UPI ID'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: const Text('Done'),
+        ),
+      ],
+    ),
+  );
 }

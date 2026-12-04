@@ -854,28 +854,55 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> with WidgetsBind
                                   ],
                                 ),
                                 const SizedBox(height: 10),
-                                OutlinedButton.icon(
-                                  onPressed: _saving
-                                      ? null
-                                      : () => _launchUpiPayment(target, selectedGroup),
-                                  icon: const Icon(Icons.account_balance_wallet_rounded, size: 18),
-                                  label: Text(
-                                    'Open UPI App (Enter $sym${_amountCtrl.text.trim().isEmpty ? '0.00' : _amountCtrl.text.trim()})',
-                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                                  ),
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: AppPalette.emerald600,
-                                    side: const BorderSide(color: AppPalette.emerald600),
-                                    padding: const EdgeInsets.symmetric(vertical: 11),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(14),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: OutlinedButton.icon(
+                                        onPressed: _saving
+                                            ? null
+                                            : () => _launchUpiPayment(target, selectedGroup),
+                                        icon: const Icon(Icons.account_balance_wallet_rounded, size: 17),
+                                        label: Text(
+                                          'Pay UPI ($sym${_amountCtrl.text.trim().isEmpty ? '0.00' : _amountCtrl.text.trim()})',
+                                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: AppPalette.emerald600,
+                                          side: const BorderSide(color: AppPalette.emerald600),
+                                          padding: const EdgeInsets.symmetric(vertical: 11),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(14),
+                                          ),
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  'Amount is not auto-filled so GPay allows personal UPI transfers without a limit error.',
-                                  style: TextStyle(fontSize: 11, color: colors.textMuted),
+                                    const SizedBox(width: 8),
+                                    OutlinedButton.icon(
+                                      onPressed: _saving
+                                          ? null
+                                          : () => showUpiQrDialog(
+                                                context: context,
+                                                upiId: target.upiId!,
+                                                name: target.name,
+                                                currency: selectedGroup.currency,
+                                                subtitle:
+                                                    'Scan to pay $sym${_amountCtrl.text.trim().isEmpty ? '0.00' : _amountCtrl.text.trim()}, then tap Confirm Receipt.',
+                                              ),
+                                      icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                                      label: const Text(
+                                        'Pay QR',
+                                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                                      ),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: colors.textPrimary,
+                                        side: BorderSide(color: colors.border),
+                                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(14),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                                 if (_upiNotice != null) ...[
                                   const SizedBox(height: 8),

@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   avatar_data TEXT,
   upi_id TEXT,
+  whatsapp_phone TEXT,
   created_at TEXT NOT NULL
 );
 

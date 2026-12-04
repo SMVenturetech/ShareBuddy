@@ -293,6 +293,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _openEditProfileSheet(AppUser user) async {
     final nameCtrl = TextEditingController(text: user.name);
     final upiCtrl = TextEditingController(text: user.upiId ?? '');
+    final waCtrl = TextEditingController(text: user.whatsappPhone ?? '');
     String? avatarData = user.avatarData;
     Uint8List? previewBytes = user.avatarBytes;
     bool updateAvatar = false;
@@ -432,6 +433,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: waCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: InputDecoration(
+                    labelText: 'WhatsApp Number (optional)',
+                    hintText: 'e.g. +91 98765 43210',
+                    filled: true,
+                    fillColor: colors.inputFill,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide(color: colors.border),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide(color: colors.border),
+                    ),
+                  ),
+                ),
                 if (err != null) ...[
                   const SizedBox(height: 10),
                   Text(err!, style: TextStyle(color: colors.dangerText, fontSize: 12)),
@@ -443,6 +463,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       : () async {
                           final trimmed = nameCtrl.text.trim();
                           final upiTrimmed = upiCtrl.text.trim();
+                          final waTrimmed = waCtrl.text.trim().replaceAll(RegExp(r'[\s\-()]'), '');
                           if (trimmed.length < 2) {
                             setSheetState(() => err = 'Name must be at least 2 characters.');
                             return;
@@ -452,6 +473,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   .hasMatch(upiTrimmed)) {
                             setSheetState(() =>
                                 err = 'Enter a valid UPI ID (e.g. name@okicici) or leave blank.');
+                            return;
+                          }
+                          if (waTrimmed.isNotEmpty &&
+                              !RegExp(r'^\+?\d{10,15}$').hasMatch(waTrimmed)) {
+                            setSheetState(() =>
+                                err = 'Enter a valid 10-15 digit WhatsApp number or leave blank.');
                             return;
                           }
                           setSheetState(() {
@@ -465,6 +492,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   updateAvatar: updateAvatar,
                                   upiId: upiTrimmed,
                                   updateUpi: true,
+                                  whatsappPhone: waTrimmed,
+                                  updateWhatsapp: true,
                                 );
                             ref.invalidate(groupsProvider);
                             ref.invalidate(summaryProvider);
@@ -2733,14 +2762,48 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             ),
                           ),
                         ),
+                        const SizedBox(height: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: colors.pillBg,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            (user?.whatsappPhone != null && user!.whatsappPhone!.isNotEmpty)
+                                ? 'WhatsApp: ${user.whatsappPhone}'
+                                : 'Add WhatsApp Number in Edit',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
                   if (user != null)
-                    IconButton(
-                      onPressed: () => _openEditProfileSheet(user),
-                      tooltip: 'Edit Profile',
-                      icon: Icon(Icons.edit_rounded, size: 20, color: colors.textSecondary),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (user.upiId != null && user.upiId!.isNotEmpty)
+                          IconButton(
+                            onPressed: () => showUpiQrDialog(
+                              context: context,
+                              upiId: user.upiId!,
+                              name: user.name,
+                              subtitle: 'Share this QR with friends to receive split payments',
+                            ),
+                            tooltip: 'Show My Pay QR',
+                            icon: Icon(Icons.qr_code_2_rounded, size: 22, color: colors.emeraldText),
+                          ),
+                        IconButton(
+                          onPressed: () => _openEditProfileSheet(user),
+                          tooltip: 'Edit Profile',
+                          icon: Icon(Icons.edit_rounded, size: 20, color: colors.textSecondary),
+                        ),
+                      ],
                     ),
                 ],
               ),

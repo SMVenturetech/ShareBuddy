@@ -133,6 +133,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
     String password,
     String otp, {
     String? upiId,
+    String? whatsappPhone,
   }) async {
     state = state.copyWith(busy: true, clearError: true);
     try {
@@ -142,6 +143,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         password: password,
         otp: otp,
         upiId: upiId,
+        whatsappPhone: whatsappPhone,
       );
       await _storage.saveSession(token: res.token, user: res.user);
       state = state.copyWith(busy: false, user: res.user);
@@ -158,6 +160,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
     bool updateAvatar = false,
     String? upiId,
     bool updateUpi = false,
+    String? whatsappPhone,
+    bool updateWhatsapp = false,
   }) async {
     final token = await _storage.getToken();
     final updatedUser = await _api.updateProfile(
@@ -166,6 +170,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
       updateAvatar: updateAvatar,
       upiId: upiId,
       updateUpi: updateUpi,
+      whatsappPhone: whatsappPhone,
+      updateWhatsapp: updateWhatsapp,
     );
     if (token != null && token.isNotEmpty) {
       await _storage.saveSession(token: token, user: updatedUser);

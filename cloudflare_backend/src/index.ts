@@ -72,6 +72,14 @@ function normalizeUpiId(raw?: string | null): { value: string | null; valid: boo
   return { value: trimmed, valid };
 }
 
+function normalizeWhatsappPhone(raw?: string | null): { value: string | null; valid: boolean } {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return { value: null, valid: true };
+  const cleaned = trimmed.replace(/[\s\-()]/g, '');
+  const valid = /^\+?\d{10,15}$/.test(cleaned);
+  return { value: cleaned, valid };
+}
+
 function fmtDateYmd(y: number, m: number, d: number): string {
   return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
@@ -235,7 +243,7 @@ async function authenticate(request: Request, env: Env): Promise<PublicUser | nu
   if (!payload) return null;
 
   const user = await env.DB.prepare(
-    "SELECT id, name, email, avatar_data AS avatarData, upi_id AS upiId FROM users WHERE id = ? AND password_hash != 'DELETED'"
+    "SELECT id, name, email, avatar_data AS avatarData, upi_id AS upiId, whatsapp_phone AS whatsappPhone FROM users WHERE id = ? AND password_hash != 'DELETED'"
   )
     .bind(payload.sub)
     .first<PublicUser>();
@@ -366,7 +374,7 @@ async function loadGroupDetails(db: D1Database, groupId: string) {
 
   const membersRes = await db
     .prepare(
-      `SELECT u.id, u.name, u.email, u.avatar_data AS avatarData, u.upi_id AS upiId
+      `SELECT u.id, u.name, u.email, u.avatar_data AS avatarData, u.upi_id AS upiId, u.whatsapp_phone AS whatsappPhone
        FROM group_members gm
        JOIN users u ON u.id = gm.user_id
        WHERE gm.group_id = ?
@@ -595,18 +603,23 @@ export default {
           password?: string;
           otp?: string;
           upiId?: string | null;
+          whatsappPhone?: string | null;
         }>(request);
         const name = body?.name?.trim() ?? '';
         const email = body?.email?.trim().toLowerCase() ?? '';
         const password = body?.password ?? '';
         const otp = body?.otp?.trim() ?? '';
         const upi = normalizeUpiId(body?.upiId);
+        const wa = normalizeWhatsappPhone(body?.whatsappPhone);
 
         if (name.length < 2) return errorJson('Name must be at least 2 characters.');
         if (!email.includes('@')) return errorJson('Please provide a valid email address.');
         if (password.length < 6) return errorJson('Password must be at least 6 characters.');
         if (!upi.valid) {
           return errorJson('Please enter a valid UPI ID (e.g. name@okicici) or leave it blank.');
+        }
+        if (!wa.valid) {
+          return errorJson('Please enter a valid WhatsApp number (10-15 digits) or leave blank.');
         }
         if (!/^\d{6}$/.test(otp)) {
           return errorJson('Please enter the 6-digit verification code sent to your email.');
@@ -662,11 +675,18 @@ export default {
             verifyRow.id
           ),
           env.DB.prepare(
-            'INSERT INTO users (id, name, email, password_hash, upi_id, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-          ).bind(id, name, email, passwordHash, upi.value, now),
+            'INSERT INTO users (id, name, email, password_hash, upi_id, whatsapp_phone, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+          ).bind(id, name, email, passwordHash, upi.value, wa.value, now),
         ]);
 
-        const user: PublicUser = { id, name, email, avatarData: null, upiId: upi.value };
+        const user: PublicUser = {
+          id,
+          name,
+          email,
+          avatarData: null,
+          upiId: upi.value,
+          whatsappPhone: wa.value,
+        };
         const token = await signJwt(user, env.JWT_SECRET);
         return json({ token, user }, 201);
       }
@@ -693,6 +713,7 @@ export default {
           email: userRow.email,
           avatarData: userRow.avatar_data ?? null,
           upiId: userRow.upi_id ?? null,
+          whatsappPhone: userRow.whatsapp_phone ?? null,
         };
         const token = await signJwt(user, env.JWT_SECRET);
         return json({ token, user });
@@ -834,6 +855,7 @@ export default {
           name?: string;
           avatarData?: string | null;
           upiId?: string | null;
+          whatsappPhone?: string | null;
         }>(request);
         const name = body?.name?.trim() ?? currentUser.name;
         if (name.length < 2) {
@@ -861,8 +883,21 @@ export default {
           upiId = parsed.value;
         }
 
-        await env.DB.prepare('UPDATE users SET name = ?, avatar_data = ?, upi_id = ? WHERE id = ?')
-          .bind(name, avatarData, upiId, currentUser.id)
+        let whatsappPhone: string | null = currentUser.whatsappPhone ?? null;
+        if (body && 'whatsappPhone' in body) {
+          const parsedWa = normalizeWhatsappPhone(body.whatsappPhone);
+          if (!parsedWa.valid) {
+            return errorJson(
+              'Please enter a valid WhatsApp number (10-15 digits) or leave blank.'
+            );
+          }
+          whatsappPhone = parsedWa.value;
+        }
+
+        await env.DB.prepare(
+          'UPDATE users SET name = ?, avatar_data = ?, upi_id = ?, whatsapp_phone = ? WHERE id = ?'
+        )
+          .bind(name, avatarData, upiId, whatsappPhone, currentUser.id)
           .run();
 
         const updated: PublicUser = {
@@ -871,6 +906,7 @@ export default {
           email: currentUser.email,
           avatarData,
           upiId,
+          whatsappPhone,
         };
         return json({ user: updated });
       }
@@ -921,7 +957,7 @@ export default {
           ]);
         } else {
           await env.DB.prepare(
-            "UPDATE users SET name = 'Deleted User', email = ?, password_hash = 'DELETED' WHERE id = ?"
+            "UPDATE users SET name = 'Deleted User', email = ?, password_hash = 'DELETED', avatar_data = NULL, upi_id = NULL, whatsapp_phone = NULL WHERE id = ?"
           )
             .bind(`deleted_${currentUser.id}@removed.local`, currentUser.id)
             .run();
@@ -982,6 +1018,7 @@ export default {
                 email: m.email,
                 avatarData: m.avatarData ?? null,
                 upiId: m.upiId ?? null,
+                whatsappPhone: m.whatsappPhone ?? null,
               })),
             };
           })
@@ -1026,6 +1063,7 @@ export default {
             email: string;
             avatarData: string | null;
             upiId: string | null;
+            whatsappPhone: string | null;
             netCents: number;
             currency: string;
             defaultGroupId: string;
@@ -1097,6 +1135,7 @@ export default {
                 email: m.email,
                 avatarData: m.avatarData ?? null,
                 upiId: m.upiId ?? null,
+                whatsappPhone: m.whatsappPhone ?? null,
                 netCents: 0,
                 currency: g.currency,
                 defaultGroupId: g.id,
@@ -1378,7 +1417,7 @@ export default {
         if (!email) return errorJson('Member email is required.');
 
         const userToAdd = await env.DB.prepare(
-          "SELECT id, name, email, avatar_data AS avatarData, upi_id AS upiId FROM users WHERE email = ? AND password_hash != 'DELETED'"
+          "SELECT id, name, email, avatar_data AS avatarData, upi_id AS upiId, whatsapp_phone AS whatsappPhone FROM users WHERE email = ? AND password_hash != 'DELETED'"
         )
           .bind(email)
           .first<PublicUser>();

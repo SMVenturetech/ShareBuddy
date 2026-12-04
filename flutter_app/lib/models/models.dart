@@ -17,6 +17,7 @@ class AppUser {
   final String email;
   final String? avatarData;
   final String? upiId;
+  final String? whatsappPhone;
   final Uint8List? avatarBytes;
 
   AppUser({
@@ -25,6 +26,7 @@ class AppUser {
     required this.email,
     this.avatarData,
     this.upiId,
+    this.whatsappPhone,
   }) : avatarBytes = decodeAvatarBytes(avatarData);
 
   String get shortName {
@@ -40,6 +42,7 @@ class AppUser {
       email: json['email'] as String,
       avatarData: json['avatarData'] as String?,
       upiId: json['upiId'] as String?,
+      whatsappPhone: json['whatsappPhone'] as String?,
     );
   }
 
@@ -49,6 +52,7 @@ class AppUser {
         'email': email,
         if (avatarData != null) 'avatarData': avatarData,
         if (upiId != null) 'upiId': upiId,
+        if (whatsappPhone != null) 'whatsappPhone': whatsappPhone,
       };
 }
 
@@ -475,6 +479,7 @@ class FriendBalance {
   final String email;
   final String? avatarData;
   final String? upiId;
+  final String? whatsappPhone;
   final Uint8List? avatarBytes;
   final int netCents;
   final String currency;
@@ -486,6 +491,7 @@ class FriendBalance {
     required this.email,
     this.avatarData,
     this.upiId,
+    this.whatsappPhone,
     required this.netCents,
     required this.currency,
     required this.defaultGroupId,
@@ -500,6 +506,7 @@ class FriendBalance {
       email: (json['email'] as String?) ?? '',
       avatarData: json['avatarData'] as String?,
       upiId: json['upiId'] as String?,
+      whatsappPhone: json['whatsappPhone'] as String?,
       netCents: (json['netCents'] as num?)?.toInt() ?? 0,
       currency: (json['currency'] as String?) ?? 'INR',
       defaultGroupId: (json['defaultGroupId'] as String?) ?? '',

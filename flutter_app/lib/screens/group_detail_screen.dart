@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/models.dart';
@@ -358,6 +359,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
   ) async {
     final amt = formatCents(debt.amountCents, currency: currency);
     final upi = receiver?.upiId?.trim() ?? '';
+    final payer = detail.members.where((m) => m.id == debt.fromUserId).firstOrNull;
     final lines = [
       'Hi ${debt.fromUserName}, gentle reminder for ${detail.group.name}:',
       'Pending: $amt to ${debt.toUserName}.',
@@ -366,8 +368,11 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
       else
         'Please settle outside and confirm receipt in XpenseSplit.',
     ];
-    final uri = Uri.https('wa.me', '/', {'text': lines.join('\n')});
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
+    await _launchWhatsAppMessage(
+      lines.join('\n'),
+      phone: payer?.whatsappPhone,
+      fallbackSubject: '${detail.group.name} Payment Reminder',
+    );
   }
 
   Future<void> _undoSettlement(GroupDetail detail, SettlementItem s, String currency) async {
@@ -500,6 +505,170 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
     }
   }
 
+  Future<void> _launchWhatsAppMessage(
+    String text, {
+    String? phone,
+    String? fallbackSubject,
+  }) async {
+    final digits = formatWhatsAppDigits(phone);
+    final path = digits != null
+        ? 'https://wa.me/$digits?text=${Uri.encodeComponent(text)}'
+        : 'https://wa.me/?text=${Uri.encodeComponent(text)}';
+    var launched = false;
+    try {
+      launched = await launchUrl(Uri.parse(path), mode: LaunchMode.externalApplication);
+    } catch (_) {
+      launched = false;
+    }
+    if (!launched) {
+      await Share.share(text, subject: fallbackSubject);
+    }
+  }
+
+  String _buildGroupStatementText(GroupDetail detail, String currency) {
+    final totalSpend = detail.expenses.fold<int>(0, (acc, e) => acc + e.amountCents);
+    final memberMap = {for (final m in detail.members) m.id: m};
+    final lines = <String>[
+      '*${detail.group.name} — Statement*',
+      'Total Spend: ${formatCents(totalSpend, currency: currency)} (${detail.expenses.length} bills)',
+      '',
+    ];
+
+    if (detail.expenses.isNotEmpty) {
+      lines.add('*Recent Bills:*');
+      for (final e in detail.expenses.take(12)) {
+        final dateTag = e.expenseDate.isNotEmpty ? '${e.expenseDate} • ' : '';
+        lines.add(
+          '• $dateTag${e.description}: ${formatCents(e.amountCents, currency: currency)} (Paid by ${e.paidByName})',
+        );
+      }
+      if (detail.expenses.length > 12) {
+        lines.add('...and ${detail.expenses.length - 12} more bills');
+      }
+      lines.add('');
+    }
+
+    if (detail.simplifiedDebts.isEmpty) {
+      lines.add('✅ *Everyone is settled up!*');
+    } else {
+      lines.add('*Pending Settlements:*');
+      for (final d in detail.simplifiedDebts) {
+        final recUpi = memberMap[d.toUserId]?.upiId?.trim() ?? '';
+        lines.add(
+          '• ${d.fromUserName} → ${d.toUserName}: ${formatCents(d.amountCents, currency: currency)}${recUpi.isNotEmpty ? ' (UPI: $recUpi)' : ''}',
+        );
+      }
+    }
+    lines.add('');
+    lines.add('Sent via XpenseSplit');
+    return lines.join('\n');
+  }
+
+  Future<void> _openWhatsAppSharePicker(
+    GroupDetail detail,
+    String text,
+    String title,
+  ) async {
+    final withPhone = detail.members
+        .where((m) => formatWhatsAppDigits(m.whatsappPhone) != null)
+        .toList();
+    if (withPhone.isEmpty) {
+      await _launchWhatsAppMessage(text, fallbackSubject: title);
+      return;
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final colors = AppColors.of(ctx);
+        return Container(
+          padding: EdgeInsets.fromLTRB(20, 16, 20, MediaQuery.of(ctx).padding.bottom + 20),
+          decoration: BoxDecoration(
+            color: colors.card,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Send $title via WhatsApp',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              FilledButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _launchWhatsAppMessage(text, fallbackSubject: title);
+                },
+                icon: const Icon(Icons.groups_rounded, size: 18),
+                label: const Text('Pick Any Chat / Group in WhatsApp'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppPalette.emerald600,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'OR SEND DIRECTLY TO A MEMBER',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.7,
+                  color: colors.textMuted,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final m in withPhone)
+                    ActionChip(
+                      avatar: UserAvatar(
+                        userId: m.id,
+                        name: m.name,
+                        avatarBytes: m.avatarBytes,
+                        size: 22,
+                        radius: 11,
+                        fontSize: 9,
+                      ),
+                      label: Text('${m.shortName} (${m.whatsappPhone})'),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _launchWhatsAppMessage(
+                          text,
+                          phone: m.whatsappPhone,
+                          fallbackSubject: title,
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Future<void> _shareExpenseToWhatsApp(
     GroupDetail detail,
     ExpenseItem exp,
@@ -519,17 +688,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
       '',
       'Open XpenseSplit to settle up via UPI.',
     ];
-    final text = lines.join('\n');
-    final waUri = Uri.parse('https://wa.me/?text=${Uri.encodeComponent(text)}');
-    var launched = false;
-    try {
-      launched = await launchUrl(waUri, mode: LaunchMode.externalApplication);
-    } catch (_) {
-      launched = false;
-    }
-    if (!launched) {
-      await Share.share(text, subject: exp.description);
-    }
+    await _openWhatsAppSharePicker(detail, lines.join('\n'), exp.description);
   }
 
   Future<void> _postRecurringBillNow(RecurringBillItem bill) async {
@@ -1654,6 +1813,130 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                     ],
                   ),
                 ),
+                Builder(builder: (_) {
+                  final payer = detail.members.where((m) => m.id == exp.paidBy).firstOrNull;
+                  final payerUpi = payer?.upiId?.trim() ?? '';
+                  if (payer == null || payerUpi.isEmpty) {
+                    return const SizedBox.shrink();
+                  }
+                  final myShare = currentUserId != null ? (splitMap[currentUserId] ?? 0) : 0;
+                  final qrData = buildUpiQrPayload(
+                    upiId: payerUpi,
+                    name: payer.name,
+                    currency: currency,
+                  );
+                  return Container(
+                    margin: const EdgeInsets.only(top: 14),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: colors.cardAlt,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: colors.emeraldBorder),
+                    ),
+                    child: Row(
+                      children: [
+                        GestureDetector(
+                          onTap: () => showUpiQrDialog(
+                            context: ctx,
+                            upiId: payerUpi,
+                            name: payer.name,
+                            currency: currency,
+                            subtitle: myShare > 0
+                                ? 'Your share: ${formatCents(myShare, currency: currency)}'
+                                : 'Scan to pay ${payer.name}',
+                          ),
+                          child: Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: QrImageView(
+                              data: qrData,
+                              version: QrVersions.auto,
+                              size: 76,
+                              backgroundColor: Colors.white,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'PAY ${payer.shortName.toUpperCase()} VIA QR',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.6,
+                                  color: colors.emeraldText,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                payerUpi,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.textPrimary,
+                                ),
+                              ),
+                              if (myShare > 0 && currentUserId != payer.id)
+                                Text(
+                                  'Your share: ${formatCents(myShare, currency: currency)}',
+                                  style: TextStyle(fontSize: 11, color: colors.textMuted),
+                                ),
+                              const SizedBox(height: 4),
+                              Wrap(
+                                spacing: 8,
+                                children: [
+                                  GestureDetector(
+                                    onTap: () => showUpiQrDialog(
+                                      context: ctx,
+                                      upiId: payerUpi,
+                                      name: payer.name,
+                                      currency: currency,
+                                      subtitle: myShare > 0
+                                          ? 'Your share: ${formatCents(myShare, currency: currency)}'
+                                          : 'Scan to pay ${payer.name}',
+                                    ),
+                                    child: Text(
+                                      'Enlarge QR',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: colors.emeraldText,
+                                      ),
+                                    ),
+                                  ),
+                                  GestureDetector(
+                                    onTap: () async {
+                                      await Clipboard.setData(ClipboardData(text: payerUpi));
+                                      if (ctx.mounted) {
+                                        ScaffoldMessenger.of(ctx).showSnackBar(
+                                          SnackBar(content: Text('Copied $payerUpi')),
+                                        );
+                                      }
+                                    },
+                                    child: Text(
+                                      'Copy UPI',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: colors.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
                 const SizedBox(height: 16),
                 Text(
                   detail.group.isCircle
@@ -2098,9 +2381,31 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
       children: [
         Padding(
           padding: const EdgeInsets.only(left: 4, bottom: 8),
-          child: Text(
-            'Suggested settlements (simplified)',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: colors.textMuted),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Suggested settlements (simplified)',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: colors.textMuted),
+              ),
+              TextButton.icon(
+                onPressed: () => _openWhatsAppSharePicker(
+                  detail,
+                  _buildGroupStatementText(detail, currency),
+                  '${detail.group.name} Statement',
+                ),
+                icon: const Icon(Icons.chat_rounded, size: 14),
+                label: const Text(
+                  'WhatsApp Statement',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                ),
+                style: TextButton.styleFrom(
+                  foregroundColor: colors.emeraldText,
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                ),
+              ),
+            ],
           ),
         ),
         if (detail.simplifiedDebts.isEmpty)
@@ -2569,12 +2874,40 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                       color: colors.textPrimary,
                     ),
                   ),
-                  subtitle: Text(
-                    (detail.members[i].upiId != null && detail.members[i].upiId!.isNotEmpty)
-                        ? '${detail.members[i].email} • UPI: ${detail.members[i].upiId}'
-                        : '${detail.members[i].email} • No UPI ID yet',
-                    style: TextStyle(fontSize: 12, color: colors.textMuted),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        (detail.members[i].upiId != null && detail.members[i].upiId!.isNotEmpty)
+                            ? '${detail.members[i].email} • UPI: ${detail.members[i].upiId}'
+                            : '${detail.members[i].email} • No UPI ID yet',
+                        style: TextStyle(fontSize: 12, color: colors.textMuted),
+                      ),
+                      if (detail.members[i].whatsappPhone != null &&
+                          detail.members[i].whatsappPhone!.isNotEmpty)
+                        Text(
+                          'WhatsApp: ${detail.members[i].whatsappPhone}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: colors.emeraldText,
+                          ),
+                        ),
+                    ],
                   ),
+                  trailing: (detail.members[i].upiId != null &&
+                          detail.members[i].upiId!.isNotEmpty)
+                      ? IconButton(
+                          tooltip: 'Show Pay QR',
+                          icon: Icon(Icons.qr_code_2_rounded, color: colors.emeraldText),
+                          onPressed: () => showUpiQrDialog(
+                            context: context,
+                            upiId: detail.members[i].upiId!,
+                            name: detail.members[i].name,
+                            currency: detail.group.currency,
+                          ),
+                        )
+                      : null,
                 ),
               ],
             ],

@@ -902,16 +902,19 @@
     window.saveProfileDemo = () => {
       const name = document.getElementById('mProfName').value.trim();
       const upiId = document.getElementById('mProfUpi').value.trim();
+      const whatsappPhone = (document.getElementById('mProfWa')?.value || '').trim();
       if (name.length < 2) return showToast('Name must be at least 2 chars.');
       state.user.name = name;
       state.user.upiId = upiId;
+      state.user.whatsappPhone = whatsappPhone;
       const dir = userById(state.user.id);
       dir.name = name;
       dir.upiId = upiId;
+      dir.whatsappPhone = whatsappPhone;
       state.modal = null;
       save();
       render();
-      showToast('Profile & Primary UPI ID updated!');
+      showToast('Profile, UPI ID & WhatsApp updated!');
     };
 
     function renderAuth() {
@@ -1568,10 +1571,10 @@
                         <button type="button" class="chip-sm" onclick="copyUpiId('${esc(target.upiId)}')">Copy ID</button>
                       </div>
                       <button type="button" class="btn-dark" style="width:100%; margin-top:10px; background:#0f172a; padding:11px;" onclick="triggerGpayMock('${esc(target.upiId)}', '${esc(target.name)}', state.modal.amount)">
-                        Pay ₹${esc(m.amount || '0')} via GPay / UPI ↗
+                        Pay ₹${esc(m.amount || '0')} via UPI App ↗
                       </button>
                       <div style="font-size:11px; color:var(--emerald-700); margin-top:6px;">
-                        ${m.gpayLaunched ? '✓ Returned from GPay — tap Record Payment below to settle balance.' : 'Opens GPay with amount &amp; UPI ID pre-filled (or Copy ID fallback).'}
+                        ${m.gpayLaunched ? '✓ Returned from UPI — tap Confirm Receipt below to settle balance.' : 'Opens UPI app (CRED / BHIM) or scan Pay QR.'}
                       </div>
                     ` : `
                       <div style="font-size:12px; color:var(--text-secondary);">
@@ -1594,10 +1597,11 @@
         return `
           <div class="sheet-backdrop">
             <div class="sheet">
-              <div class="sheet-head"><strong>Edit Profile &amp; UPI</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
+              <div class="sheet-head"><strong>Edit Profile, UPI &amp; WhatsApp</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
               <div class="sheet-body stack-4">
                 <input class="field-input" id="mProfName" placeholder="Full Name" value="${esc(state.user.name)}" />
                 <input class="field-input" id="mProfUpi" placeholder="Primary UPI ID (e.g. sanoj@okicici)" value="${esc(state.user.upiId || '')}" />
+                <input class="field-input" id="mProfWa" placeholder="WhatsApp Number (optional, e.g. +91 98765 43210)" value="${esc(state.user.whatsappPhone || '')}" />
                 <button class="btn-emerald" onclick="saveProfileDemo()">Save Profile</button>
               </div>
             </div>

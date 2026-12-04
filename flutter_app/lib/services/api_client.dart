@@ -113,6 +113,7 @@ class ApiClient {
     required String password,
     required String otp,
     String? upiId,
+    String? whatsappPhone,
   }) async {
     final data = await _request(
       'POST',
@@ -124,6 +125,8 @@ class ApiClient {
         'password': password,
         'otp': otp,
         if (upiId != null && upiId.trim().isNotEmpty) 'upiId': upiId.trim(),
+        if (whatsappPhone != null && whatsappPhone.trim().isNotEmpty)
+          'whatsappPhone': whatsappPhone.trim(),
       },
     );
     return (
@@ -159,6 +162,8 @@ class ApiClient {
     bool updateAvatar = false,
     String? upiId,
     bool updateUpi = false,
+    String? whatsappPhone,
+    bool updateWhatsapp = false,
   }) async {
     final body = <String, dynamic>{'name': name};
     if (updateAvatar) {
@@ -166,6 +171,9 @@ class ApiClient {
     }
     if (updateUpi) {
       body['upiId'] = upiId;
+    }
+    if (updateWhatsapp) {
+      body['whatsappPhone'] = whatsappPhone;
     }
     final data = await _request('PUT', '/api/auth/me', body: body);
     return AppUser.fromJson(data['user'] as Map<String, dynamic>);

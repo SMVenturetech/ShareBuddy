@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:xpense_split/models/models.dart';
 import 'package:xpense_split/utils/csv_export.dart';
 import 'package:xpense_split/utils/split_utils.dart';
+import 'package:xpense_split/utils/ui_helpers.dart';
 
 void main() {
   test('calculateEqualSplits distributes remainder cents deterministically', () {
@@ -113,5 +114,15 @@ void main() {
     expect(summary.paymentReminders.length, 1);
     expect(summary.paymentReminders.first.kind, 'settlement_confirm');
     expect(summary.paymentReminders.first.settlementId, 's1');
+  });
+
+  test('buildUpiQrPayload and formatWhatsAppDigits normalize UPI and phone inputs', () {
+    expect(
+      buildUpiQrPayload(upiId: 'sanoj@okaxis', name: 'Sanoj M'),
+      'upi://pay?pa=sanoj%40okaxis&pn=Sanoj%20M&cu=INR',
+    );
+    expect(formatWhatsAppDigits('98765 43210'), '919876543210');
+    expect(formatWhatsAppDigits('+91-98765-43210'), '919876543210');
+    expect(formatWhatsAppDigits('12345'), isNull);
   });
 }

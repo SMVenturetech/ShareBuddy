@@ -71,6 +71,7 @@ jobs:
           }
           migrate_col users avatar_data "ALTER TABLE users ADD COLUMN avatar_data TEXT;"
           migrate_col users upi_id "ALTER TABLE users ADD COLUMN upi_id TEXT;"
+          migrate_col users whatsapp_phone "ALTER TABLE users ADD COLUMN whatsapp_phone TEXT;"
           migrate_col groups group_type "ALTER TABLE groups ADD COLUMN group_type TEXT NOT NULL DEFAULT 'trip';"
           migrate_col groups status "ALTER TABLE groups ADD COLUMN status TEXT NOT NULL DEFAULT 'active';"
           migrate_col groups completed_at "ALTER TABLE groups ADD COLUMN completed_at TEXT;"

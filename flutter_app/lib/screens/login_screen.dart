@@ -21,6 +21,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
   final _upiCtrl = TextEditingController();
+  final _whatsappCtrl = TextEditingController();
   final _otpCtrl = TextEditingController();
 
   @override
@@ -29,6 +30,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
     _upiCtrl.dispose();
+    _whatsappCtrl.dispose();
     _otpCtrl.dispose();
     super.dispose();
   }
@@ -65,6 +67,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             password,
             _otpCtrl.text.trim(),
             upiId: _upiCtrl.text.trim(),
+            whatsappPhone: _whatsappCtrl.text.trim(),
           )
         : await notifier.login(email, password);
 
@@ -377,6 +380,36 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     if (!RegExp(r'^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$')
                                         .hasMatch(raw)) {
                                       return 'Enter a valid UPI ID (e.g. name@okicici)';
+                                    }
+                                    return null;
+                                  },
+                                ),
+                                const SizedBox(height: 14),
+                                TextFormField(
+                                  controller: _whatsappCtrl,
+                                  keyboardType: TextInputType.phone,
+                                  decoration: InputDecoration(
+                                    labelText: 'WhatsApp Number (optional)',
+                                    hintText: 'e.g. +91 98765 43210',
+                                    helperText: 'Receive chai / trip / circle bill statements on WhatsApp',
+                                    prefixIcon: const Icon(Icons.chat_outlined),
+                                    filled: true,
+                                    fillColor: colors.inputFill,
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(16),
+                                      borderSide: BorderSide(color: colors.border),
+                                    ),
+                                    enabledBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(16),
+                                      borderSide: BorderSide(color: colors.border),
+                                    ),
+                                  ),
+                                  validator: (v) {
+                                    final raw = (v ?? '').trim();
+                                    if (raw.isEmpty) return null;
+                                    final cleaned = raw.replaceAll(RegExp(r'[\s\-()]'), '');
+                                    if (!RegExp(r'^\+?\d{10,15}$').hasMatch(cleaned)) {
+                                      return 'Enter a valid 10-15 digit phone number';
                                     }
                                     return null;
                                   },

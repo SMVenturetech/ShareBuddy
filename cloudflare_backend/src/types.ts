@@ -33,6 +33,7 @@ export interface UserRow {
   password_hash: string;
   avatar_data?: string | null;
   upi_id?: string | null;
+  whatsapp_phone?: string | null;
   created_at: string;
 }
 
@@ -42,6 +43,7 @@ export interface PublicUser {
   email: string;
   avatarData?: string | null;
   upiId?: string | null;
+  whatsappPhone?: string | null;
 }
 
 export interface GroupRow {
