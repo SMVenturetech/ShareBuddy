@@ -141,6 +141,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           height: 66,
                           fit: BoxFit.contain,
                           filterQuality: FilterQuality.high,
+                          semanticLabel: 'XpenseSplit',
                           errorBuilder: (_, __, ___) => const Text(
                             'XpenseSplit',
                             style: TextStyle(

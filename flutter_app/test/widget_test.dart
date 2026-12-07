@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,7 +10,8 @@ void main() {
     await tester.pumpWidget(const ProviderScope(child: XpenseSplitApp()));
     await tester.pumpAndSettle();
 
-    expect(find.text('XpenseSplit'), findsOneWidget);
+    expect(find.byType(Image), findsOneWidget);
+    expect(find.text('Split expenses effortlessly'), findsOneWidget);
     expect(find.text('Log In'), findsWidgets);
     expect(find.text('Forgot password?'), findsOneWidget);
   });
