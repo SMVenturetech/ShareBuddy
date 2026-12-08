@@ -1729,10 +1729,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         ),
                       ),
                       FilledButton(
-                        onPressed: () => _openGlobalSettleUp(groups, summary, user),
+                        onPressed: (owedToYou > 0 || youOwe > 0)
+                            ? () => _openGlobalSettleUp(groups, summary, user)
+                            : null,
                         style: FilledButton.styleFrom(
                           backgroundColor: AppPalette.emerald600,
                           foregroundColor: Colors.white,
+                          disabledBackgroundColor: colors.pillBg,
+                          disabledForegroundColor: colors.textMuted,
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),

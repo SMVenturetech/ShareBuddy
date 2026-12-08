@@ -494,6 +494,8 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> with WidgetsBind
     final effectiveYouPay = _effectiveYouPay(target);
     final canYouPay = target != null && _isDirectionEnabled(target, true);
     final canTheyPay = target != null && _isDirectionEnabled(target, false);
+    final enteredCents = ((double.tryParse(_amountCtrl.text.trim()) ?? 0) * 100).round();
+    final hasPositiveAmount = enteredCents > 0;
     final sym = currencySymbol(selectedGroup.currency);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     final colors = AppColors.of(context);
@@ -769,6 +771,7 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> with WidgetsBind
                                 controller: _amountCtrl,
                                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                 textAlign: TextAlign.center,
+                                onChanged: (_) => setState(() {}),
                                 style: TextStyle(
                                   fontSize: 34,
                                   fontWeight: FontWeight.w800,
@@ -858,7 +861,7 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> with WidgetsBind
                                   children: [
                                     Expanded(
                                       child: OutlinedButton.icon(
-                                        onPressed: _saving
+                                        onPressed: (_saving || !hasPositiveAmount)
                                             ? null
                                             : () => _launchUpiPayment(target, selectedGroup),
                                         icon: const Icon(Icons.account_balance_wallet_rounded, size: 17),
@@ -868,7 +871,11 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> with WidgetsBind
                                         ),
                                         style: OutlinedButton.styleFrom(
                                           foregroundColor: AppPalette.emerald600,
-                                          side: const BorderSide(color: AppPalette.emerald600),
+                                          side: BorderSide(
+                                            color: (_saving || !hasPositiveAmount)
+                                                ? colors.border
+                                                : AppPalette.emerald600,
+                                          ),
                                           padding: const EdgeInsets.symmetric(vertical: 11),
                                           shape: RoundedRectangleBorder(
                                             borderRadius: BorderRadius.circular(14),
@@ -878,7 +885,7 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> with WidgetsBind
                                     ),
                                     const SizedBox(width: 8),
                                     OutlinedButton.icon(
-                                      onPressed: _saving
+                                      onPressed: (_saving || !hasPositiveAmount)
                                           ? null
                                           : () => showUpiQrDialog(
                                                 context: context,
@@ -1104,7 +1111,9 @@ class _SettleUpSheetState extends ConsumerState<_SettleUpSheet> with WidgetsBind
                   ],
                   const SizedBox(height: 18),
                   FilledButton(
-                    onPressed: (_saving || (!_isThirdPartyPair && visibleTargets.isEmpty))
+                    onPressed: (_saving ||
+                            !hasPositiveAmount ||
+                            (!_isThirdPartyPair && visibleTargets.isEmpty))
                         ? null
                         : _submit,
                     style: FilledButton.styleFrom(

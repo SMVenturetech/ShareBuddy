@@ -1274,7 +1274,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                             ),
                             if (!isCompleted)
                               FilledButton(
-                                onPressed: currentUser == null
+                                onPressed: (currentUser == null || detail.simplifiedDebts.isEmpty)
                                     ? null
                                     : () => _openSettleSheet(
                                           detail,
@@ -1283,6 +1283,8 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                                 style: FilledButton.styleFrom(
                                   backgroundColor: Colors.white,
                                   foregroundColor: AppPalette.slate900,
+                                  disabledBackgroundColor: Colors.white.withOpacity(0.28),
+                                  disabledForegroundColor: Colors.white.withOpacity(0.75),
                                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                                   shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(12)),
