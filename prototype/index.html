@@ -315,6 +315,9 @@
       activeGroupId: null,
       groupDetail: null,
       groupTab: 'expenses',
+      expListView: false,
+      expSortBy: 'date',
+      expSortAsc: false,
       memberAddMode: 'user',
       modal: null,
       toast: null
@@ -943,21 +946,67 @@
                   `).join('')}
                 </div>
               ` : ''}
-              <div class="list-card">
-                ${d.expenses.length === 0 ? `<div style="padding:24px; text-align:center; font-size:12px; color:var(--text-muted);">No expenses yet.${isCompleted ? '' : ' Tap + below to add one.'}</div>` : d.expenses.map(e => {
-                  const sum = splitSummary(e, d.members, d.group.groupType);
-                  const hasExcl = sum.includes('Excl.');
-                  return `
-                  <div class="list-row" style="cursor:pointer;" onclick="openExpenseDetail('${esc(e.id)}')">
-                    <div>
-                      <div style="font-size:14px; font-weight:600;">${esc(e.description)}</div>
-                      <div style="font-size:12px; color:var(--text-secondary);">${esc(e.paidByName)} paid ${fmtCents(e.amountCents, cur)}</div>
-                      ${sum ? `<div style="font-size:11px; font-weight:600; color:${hasExcl ? 'var(--amber-700)' : 'var(--text-muted)'}; margin-top:2px;">${esc(sum)}</div>` : ''}
-                    </div>
-                    <strong>${fmtCents(e.amountCents, cur)}</strong>
+              ${d.expenses.length > 0 ? `
+                <div class="row-between" style="gap:6px; flex-wrap:wrap;">
+                  <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                    ${['date', 'description', 'type', 'amount'].map(f => {
+                      const label = f === 'date' ? 'Date' : (f === 'description' ? 'Description' : (f === 'type' ? 'Type' : 'Amount'));
+                      const active = state.expSortBy === f;
+                      return `<button class="chip-sm" style="${active ? 'background:var(--emerald-50); color:var(--emerald-700); border:1px solid var(--emerald-200);' : ''}" onclick="setWebExpenseSort('${f}')">${label}${active ? (state.expSortAsc ? ' ↑' : ' ↓') : ''}</button>`;
+                    }).join('')}
                   </div>
-                `;
-                }).join('')}
+                  <button class="chip-sm" onclick="state.expListView=!state.expListView; render();">${state.expListView ? '🗂️ Cards' : '📋 List'}</button>
+                </div>
+              ` : ''}
+              <div class="list-card">
+                ${(() => {
+                  if (d.expenses.length === 0) return `<div style="padding:24px; text-align:center; font-size:12px; color:var(--text-muted);">No expenses yet.${isCompleted ? '' : ' Tap + below to add one.'}</div>`;
+                  const sorted = [...d.expenses].sort((a, b) => {
+                    const f = state.expSortBy || 'date';
+                    let cmp = 0;
+                    if (f === 'description') cmp = (a.description || '').toLowerCase().localeCompare((b.description || '').toLowerCase());
+                    else if (f === 'type') cmp = (a.category || '').toLowerCase().localeCompare((b.category || '').toLowerCase());
+                    else if (f === 'amount') cmp = (a.amountCents || 0) - (b.amountCents || 0);
+                    else cmp = String(a.expenseDate || a.createdAt || '').localeCompare(String(b.expenseDate || b.createdAt || ''));
+                    if (cmp === 0) cmp = String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
+                    return state.expSortAsc ? cmp : -cmp;
+                  });
+                  if (state.expListView) {
+                    return `
+                      <div style="display:grid; grid-template-columns:58px 1fr 62px 72px; gap:6px; padding:8px 14px; font-size:10px; font-weight:800; color:var(--text-muted); background:var(--bg-subtle); border-bottom:1px solid var(--border-row);">
+                        <span style="cursor:pointer;" onclick="setWebExpenseSort('date')">DATE${state.expSortBy==='date'?(state.expSortAsc?' ↑':' ↓'):''}</span>
+                        <span style="cursor:pointer;" onclick="setWebExpenseSort('description')">DESC${state.expSortBy==='description'?(state.expSortAsc?' ↑':' ↓'):''}</span>
+                        <span style="cursor:pointer;" onclick="setWebExpenseSort('type')">TYPE${state.expSortBy==='type'?(state.expSortAsc?' ↑':' ↓'):''}</span>
+                        <span style="cursor:pointer; text-align:right;" onclick="setWebExpenseSort('amount')">AMT${state.expSortBy==='amount'?(state.expSortAsc?' ↑':' ↓'):''}</span>
+                      </div>
+                      ${sorted.map(e => `
+                        <div style="display:grid; grid-template-columns:58px 1fr 62px 72px; gap:6px; align-items:center; padding:10px 14px; border-bottom:1px solid var(--border-row); cursor:pointer;" onclick="openExpenseDetail('${esc(e.id)}')">
+                          <span style="font-size:11px; color:var(--text-muted);">${esc((e.expenseDate || '').slice(5))}</span>
+                          <div style="min-width:0;">
+                            <div style="font-size:12px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(e.description)}</div>
+                            <div style="font-size:10px; color:var(--text-muted);">${esc(e.paidByName)}</div>
+                          </div>
+                          <span class="chip-sm" style="font-size:9px; padding:2px 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(e.category || 'Other')}</span>
+                          <strong style="font-size:12px; text-align:right;">${fmtCents(e.amountCents, cur)}</strong>
+                        </div>
+                      `).join('')}
+                    `;
+                  }
+                  return sorted.map(e => {
+                    const sum = splitSummary(e, d.members, d.group.groupType);
+                    const hasExcl = sum.includes('Excl.');
+                    return `
+                    <div class="list-row" style="cursor:pointer;" onclick="openExpenseDetail('${esc(e.id)}')">
+                      <div>
+                        <div style="font-size:14px; font-weight:600;">${esc(e.description)}</div>
+                        <div style="font-size:12px; color:var(--text-secondary);">${esc(e.paidByName)} paid ${fmtCents(e.amountCents, cur)}</div>
+                        ${sum ? `<div style="font-size:11px; font-weight:600; color:${hasExcl ? 'var(--amber-700)' : 'var(--text-muted)'}; margin-top:2px;">${esc(sum)}</div>` : ''}
+                      </div>
+                      <strong>${fmtCents(e.amountCents, cur)}</strong>
+                    </div>
+                  `;
+                  }).join('');
+                })()}
               </div>
             ` : state.groupTab === 'balances' ? `
               <div class="list-card">
@@ -1619,6 +1668,16 @@
         state.modal = { ...state.modal, error: e.message };
         render();
       }
+    };
+
+    window.setWebExpenseSort = (field) => {
+      if (state.expSortBy === field) {
+        state.expSortAsc = !state.expSortAsc;
+      } else {
+        state.expSortBy = field;
+        state.expSortAsc = (field === 'description' || field === 'type');
+      }
+      render();
     };
 
     window.createGroup = async () => {

@@ -249,4 +249,69 @@ void main() {
     await svc.removeQueuedExpense('mut1');
     expect(await svc.getQueue(), isEmpty);
   });
+
+  test('sortExpenses sorts by date, description, type, and amount in either direction', () {
+    final items = [
+      const ExpenseItem(
+        id: 'e1',
+        groupId: 'g1',
+        description: 'Tea',
+        amountCents: 10000,
+        paidBy: 'u1',
+        paidByName: 'Sanoj',
+        splitType: 'equal',
+        category: 'Food',
+        expenseDate: '2026-12-24',
+        createdAt: '2026-12-24T10:00:00Z',
+        splits: [],
+      ),
+      const ExpenseItem(
+        id: 'e2',
+        groupId: 'g1',
+        description: 'Bus Ticket',
+        amountCents: 50000,
+        paidBy: 'u2',
+        paidByName: 'Lijo',
+        splitType: 'equal',
+        category: 'Travel',
+        expenseDate: '2026-12-26',
+        createdAt: '2026-12-26T08:00:00Z',
+        splits: [],
+      ),
+      const ExpenseItem(
+        id: 'e3',
+        groupId: 'g1',
+        description: 'Netflix',
+        amountCents: 20000,
+        paidBy: 'u1',
+        paidByName: 'Sanoj',
+        splitType: 'equal',
+        category: 'OTT',
+        expenseDate: '2026-12-25',
+        createdAt: '2026-12-25T12:00:00Z',
+        splits: [],
+      ),
+    ];
+
+    expect(
+      sortExpenses(items, field: ExpenseSortField.date, ascending: false).map((e) => e.id).toList(),
+      ['e2', 'e3', 'e1'],
+    );
+    expect(
+      sortExpenses(items, field: ExpenseSortField.description, ascending: true).map((e) => e.id).toList(),
+      ['e2', 'e3', 'e1'],
+    );
+    expect(
+      sortExpenses(items, field: ExpenseSortField.type, ascending: true).map((e) => e.id).toList(),
+      ['e1', 'e3', 'e2'],
+    );
+    expect(
+      sortExpenses(items, field: ExpenseSortField.amount, ascending: false).map((e) => e.id).toList(),
+      ['e2', 'e3', 'e1'],
+    );
+    expect(
+      sortExpenses(items, field: ExpenseSortField.amount, ascending: true).map((e) => e.id).toList(),
+      ['e1', 'e3', 'e2'],
+    );
+  });
 }

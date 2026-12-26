@@ -1,4 +1,49 @@
 import 'package:intl/intl.dart';
+import '../models/models.dart';
+
+/// Supported sort keys for the Group -> Expenses list.
+enum ExpenseSortField { date, description, type, amount }
+
+/// Returns a sorted copy of [expenses] ordered by [field] and [ascending].
+List<ExpenseItem> sortExpenses(
+  List<ExpenseItem> expenses, {
+  ExpenseSortField field = ExpenseSortField.date,
+  bool ascending = false,
+}) {
+  final copy = List<ExpenseItem>.from(expenses);
+  copy.sort((a, b) {
+    final aDate = a.expenseDate.isNotEmpty ? a.expenseDate : a.createdAt;
+    final bDate = b.expenseDate.isNotEmpty ? b.expenseDate : b.createdAt;
+    int cmp;
+    switch (field) {
+      case ExpenseSortField.description:
+        cmp = a.description.trim().toLowerCase().compareTo(
+              b.description.trim().toLowerCase(),
+            );
+        break;
+      case ExpenseSortField.type:
+        cmp = a.category.trim().toLowerCase().compareTo(
+              b.category.trim().toLowerCase(),
+            );
+        break;
+      case ExpenseSortField.amount:
+        cmp = a.amountCents.compareTo(b.amountCents);
+        break;
+      case ExpenseSortField.date:
+        cmp = aDate.compareTo(bDate);
+        if (cmp == 0) cmp = a.createdAt.compareTo(b.createdAt);
+        break;
+    }
+    if (cmp == 0) {
+      cmp = aDate.compareTo(bDate);
+    }
+    if (cmp == 0) {
+      cmp = a.createdAt.compareTo(b.createdAt);
+    }
+    return ascending ? cmp : -cmp;
+  });
+  return copy;
+}
 
 String currencySymbol(String currency) {
   switch (currency.toUpperCase()) {

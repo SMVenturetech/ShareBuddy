@@ -28,6 +28,21 @@ class GroupDetailScreen extends ConsumerStatefulWidget {
 
 class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
   int _subTab = 0; // 0 = Expenses, 1 = Balances, 2 = Members
+  bool _expenseListView = false;
+  ExpenseSortField _expenseSortBy = ExpenseSortField.date;
+  bool _expenseSortAsc = false;
+
+  void _selectExpenseSort(ExpenseSortField field) {
+    setState(() {
+      if (_expenseSortBy == field) {
+        _expenseSortAsc = !_expenseSortAsc;
+      } else {
+        _expenseSortBy = field;
+        _expenseSortAsc =
+            field == ExpenseSortField.description || field == ExpenseSortField.type;
+      }
+    });
+  }
 
   Future<void> _addMemberDialog(GroupDetail detail) async {
     final emailCtrl = TextEditingController();
@@ -1807,8 +1822,13 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
         ref.watch(pendingExpensesProvider(detail.group.id)).valueOrNull ??
             const <QueuedExpenseMutation>[];
     final memberNameMap = {for (final m in detail.members) m.id: m.name};
+    final sortedExpenses = sortExpenses(
+      detail.expenses,
+      field: _expenseSortBy,
+      ascending: _expenseSortAsc,
+    );
     final groupedByMonth = <String, List<ExpenseItem>>{};
-    for (final exp in detail.expenses) {
+    for (final exp in sortedExpenses) {
       final month = formatMonthLabel(exp.expenseDate.isNotEmpty ? exp.expenseDate : exp.createdAt);
       groupedByMonth.putIfAbsent(month, () => []).add(exp);
     }
@@ -1933,6 +1953,93 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
           ),
         ),
         const SizedBox(height: 16),
+        if (detail.expenses.isNotEmpty) ...[
+          Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final opt in const [
+                        (field: ExpenseSortField.date, label: 'Date'),
+                        (field: ExpenseSortField.description, label: 'Description'),
+                        (field: ExpenseSortField.type, label: 'Type'),
+                        (field: ExpenseSortField.amount, label: 'Amount'),
+                      ]) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: InkWell(
+                            onTap: () => _selectExpenseSort(opt.field),
+                            borderRadius: BorderRadius.circular(999),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: _expenseSortBy == opt.field
+                                    ? (detail.group.isCircle
+                                        ? colors.violetBg
+                                        : colors.emeraldBg)
+                                    : colors.card,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: _expenseSortBy == opt.field
+                                      ? (detail.group.isCircle
+                                          ? colors.violetBorder
+                                          : colors.emeraldBorder)
+                                      : colors.border,
+                                ),
+                              ),
+                              child: Text(
+                                _expenseSortBy == opt.field
+                                    ? '${opt.label} ${_expenseSortAsc ? '↑' : '↓'}'
+                                    : opt.label,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: _expenseSortBy == opt.field
+                                      ? (detail.group.isCircle
+                                          ? colors.violetText
+                                          : colors.emeraldText)
+                                      : colors.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: colors.pillBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _ExpenseViewIconBtn(
+                      icon: Icons.view_agenda_outlined,
+                      tooltip: 'Grouped by Month',
+                      active: !_expenseListView,
+                      onTap: () => setState(() => _expenseListView = false),
+                    ),
+                    _ExpenseViewIconBtn(
+                      icon: Icons.table_rows_outlined,
+                      tooltip: 'Compact List View',
+                      active: _expenseListView,
+                      onTap: () => setState(() => _expenseListView = true),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+        ],
         if (!detail.group.isCompleted && detail.recurringBills.isNotEmpty) ...[
           Padding(
             padding: const EdgeInsets.only(left: 4, bottom: 8),
@@ -2131,36 +2238,39 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
               ],
             ),
           ),
-        for (final entry in groupedByMonth.entries) ...[
-          Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 8),
-            child: Text(
-              entry.key.toUpperCase(),
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.7,
-                color: colors.textMuted,
+        if (_expenseListView && sortedExpenses.isNotEmpty)
+          _buildExpenseLedgerList(detail, sortedExpenses, currentUserId, currency)
+        else
+          for (final entry in groupedByMonth.entries) ...[
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 8),
+              child: Text(
+                entry.key.toUpperCase(),
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.7,
+                  color: colors.textMuted,
+                ),
               ),
             ),
-          ),
-          Container(
-            margin: const EdgeInsets.only(bottom: 18),
-            decoration: BoxDecoration(
-              color: colors.card,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: colors.border),
-            ),
-            child: Column(
-              children: [
-                for (var i = 0; i < entry.value.length; i++) ...[
-                  if (i > 0) Divider(height: 1, color: colors.divider),
-                  _buildExpenseRow(detail, entry.value[i], currentUserId, currency),
+            Container(
+              margin: const EdgeInsets.only(bottom: 18),
+              decoration: BoxDecoration(
+                color: colors.card,
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: colors.border),
+              ),
+              child: Column(
+                children: [
+                  for (var i = 0; i < entry.value.length; i++) ...[
+                    if (i > 0) Divider(height: 1, color: colors.divider),
+                    _buildExpenseRow(detail, entry.value[i], currentUserId, currency),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
-        ],
+          ],
         if (detail.settlements.isNotEmpty) ...[
           Padding(
             padding: const EdgeInsets.only(left: 4, bottom: 8),
@@ -2549,6 +2659,196 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildExpenseLedgerList(
+    GroupDetail detail,
+    List<ExpenseItem> expenses,
+    String? currentUserId,
+    String currency,
+  ) {
+    final colors = AppColors.of(context);
+    final activeTextColor =
+        detail.group.isCircle ? colors.violetText : colors.emeraldText;
+
+    Widget headerCell(
+      String title,
+      ExpenseSortField field, {
+      TextAlign align = TextAlign.left,
+    }) {
+      final isActive = _expenseSortBy == field;
+      final label = isActive ? '$title ${_expenseSortAsc ? '↑' : '↓'}' : title;
+      return InkWell(
+        onTap: () => _selectExpenseSort(field),
+        borderRadius: BorderRadius.circular(6),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Text(
+            label,
+            textAlign: align,
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.5,
+              color: isActive ? activeTextColor : colors.textMuted,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 18),
+      decoration: BoxDecoration(
+        color: colors.card,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: colors.border),
+      ),
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: colors.cardAlt,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+            ),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 58,
+                  child: headerCell('DATE', ExpenseSortField.date),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: headerCell('DESCRIPTION', ExpenseSortField.description),
+                ),
+                SizedBox(
+                  width: 68,
+                  child: headerCell('TYPE', ExpenseSortField.type),
+                ),
+                SizedBox(
+                  width: 78,
+                  child: headerCell('AMOUNT', ExpenseSortField.amount, align: TextAlign.right),
+                ),
+              ],
+            ),
+          ),
+          Divider(height: 1, color: colors.divider),
+          for (var i = 0; i < expenses.length; i++) ...[
+            if (i > 0) Divider(height: 1, color: colors.divider),
+            Builder(builder: (_) {
+              final exp = expenses[i];
+              final cat = categoryVisualFor(exp.category);
+              final myShare = exp.splits
+                  .where((s) => s.userId == currentUserId)
+                  .fold<int>(0, (a, b) => a + b.shareCents);
+              final net = (exp.paidBy == currentUserId ? exp.amountCents : 0) - myShare;
+              final dateStr = formatRelativeDate(
+                exp.expenseDate.isNotEmpty ? exp.expenseDate : exp.createdAt,
+              );
+              return InkWell(
+                onTap: () => _openExpenseDetailSheet(detail, exp, currentUserId, currency),
+                onLongPress:
+                    detail.group.isCompleted ? null : () => _deleteExpense(detail, exp),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 58,
+                        child: Text(
+                          dateStr,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11, color: colors.textMuted),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 3,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              exp.description,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: colors.textPrimary,
+                              ),
+                            ),
+                            Text(
+                              exp.paidByName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 10, color: colors.textMuted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      SizedBox(
+                        width: 68,
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: cat.bg,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: cat.border),
+                            ),
+                            child: Text(
+                              cat.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700,
+                                color: cat.fg,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 78,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              formatCents(exp.amountCents, currency: currency),
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: colors.textPrimary,
+                              ),
+                            ),
+                            if (net != 0)
+                              Text(
+                                net > 0
+                                    ? '+${formatCents(net, currency: currency)}'
+                                    : '-${formatCents(net.abs(), currency: currency)}',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                  color: net > 0
+                                      ? AppPalette.emerald600
+                                      : AppPalette.amber600,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+          ],
+        ],
+      ),
     );
   }
 
@@ -3444,6 +3744,44 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ExpenseViewIconBtn extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _ExpenseViewIconBtn({
+    required this.icon,
+    required this.tooltip,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(9),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          decoration: BoxDecoration(
+            color: active ? colors.card : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Icon(
+            icon,
+            size: 16,
+            color: active ? colors.textPrimary : colors.textMuted,
+          ),
+        ),
+      ),
     );
   }
 }
