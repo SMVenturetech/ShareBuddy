@@ -1,8 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xpense_split/models/models.dart';
+import 'package:xpense_split/services/offline_queue_service.dart';
 import 'package:xpense_split/utils/csv_export.dart';
 import 'package:xpense_split/utils/split_utils.dart';
 import 'package:xpense_split/utils/ui_helpers.dart';
+import 'package:xpense_split/utils/voice_expense_parser.dart';
 
 void main() {
   test('calculateEqualSplits distributes remainder cents deterministically', () {
@@ -141,5 +144,109 @@ void main() {
     });
     expect(g.avatarData, 'AQID');
     expect(g.avatarBytes, [1, 2, 3]);
+  });
+
+  test('parseVoiceExpense extracts amount, description, category, payer, and split', () {
+    final members = [
+      AppUser(id: 'u1', name: 'Sanoj M', email: 's@example.com'),
+      AppUser(id: 'u2', name: 'Lijo Abraham', email: 'l@example.com'),
+      AppUser(id: 'u3', name: 'Arun', email: 'guest@guest.xpensesplit.local', isGuest: true),
+    ];
+
+    final d1 = parseVoiceExpense(
+      transcript: '100 rs paid for tea split even',
+      members: members,
+      currentUserId: 'u1',
+      defaultCategory: 'Other',
+    );
+    expect(d1.amountCents, 10000);
+    expect(d1.category, 'Food');
+    expect(d1.splitType, 'equal');
+    expect(d1.paidByUserId, 'u1');
+    expect(d1.description.toLowerCase(), contains('tea'));
+
+    final d2 = parseVoiceExpense(
+      transcript: 'paid by Lijo 450 fuel except Arun',
+      members: members,
+      currentUserId: 'u1',
+      defaultCategory: 'Other',
+    );
+    expect(d2.amountCents, 45000);
+    expect(d2.category, 'Transport');
+    expect(d2.paidByUserId, 'u2');
+    expect(d2.includedUserIds, ['u1', 'u2']);
+  });
+
+  test('GroupSummary and SimplifiedDebt parse family trip, archive, and guest fields', () {
+    final g = GroupSummary.fromJson({
+      'id': 'g10',
+      'name': 'Ooty Family Trip',
+      'currency': 'INR',
+      'inviteCode': 'OOTY26',
+      'createdBy': 'u1',
+      'groupType': 'trip',
+      'tripMode': 'family',
+      'status': 'completed',
+      'archived': 1,
+      'archivedAt': '2026-12-26T00:00:00Z',
+      'createdAt': '2026-12-20T00:00:00Z',
+      'memberCount': 4,
+      'myNetCents': 0,
+    });
+    expect(g.isFamilyTrip, isTrue);
+    expect(g.isArchived, isTrue);
+
+    final debt = SimplifiedDebt.fromJson({
+      'fromUserId': 'u3',
+      'fromUserName': 'Lijo',
+      'toUserId': 'u1',
+      'toUserName': 'Sanoj',
+      'amountCents': 125000,
+      'fromFamilyName': "Lijo's Family",
+      'toFamilyName': "Sanoj's Family",
+    });
+    expect(debt.fromFamilyName, "Lijo's Family");
+    expect(debt.toFamilyName, "Sanoj's Family");
+
+    final guest = AppUser.fromJson({
+      'id': 'u_g',
+      'name': 'Arun',
+      'email': 'guest_1@guest.xpensesplit.local',
+      'isGuest': 1,
+    });
+    expect(guest.isGuest, isTrue);
+  });
+
+  test('OfflineQueueService persists and removes queued expenses', () async {
+    SharedPreferences.setMockInitialValues({});
+    final svc = OfflineQueueService();
+    const mutation = QueuedExpenseMutation(
+      localId: 'mut1',
+      clientMutationId: 'mut1',
+      groupId: 'g1',
+      groupName: 'Munnar Trip',
+      description: 'Breakfast',
+      amountCents: 60000,
+      paidBy: 'u1',
+      paidByName: 'Sanoj',
+      splitType: 'equal',
+      category: 'Food',
+      expenseDate: '2026-12-26',
+      splits: [
+        {'userId': 'u1', 'shareCents': 30000},
+        {'userId': 'u2', 'shareCents': 30000},
+      ],
+      createdAt: '2026-12-26T10:00:00Z',
+    );
+
+    await svc.enqueueExpense(mutation);
+    final loaded = await svc.getQueue();
+    expect(loaded.length, 1);
+    expect(loaded.first.clientMutationId, 'mut1');
+    final pendingItem = loaded.first.toPendingExpenseItem({'u1': 'Sanoj', 'u2': 'Lijo'});
+    expect(pendingItem.isPendingSync, isTrue);
+
+    await svc.removeQueuedExpense('mut1');
+    expect(await svc.getQueue(), isEmpty);
   });
 }

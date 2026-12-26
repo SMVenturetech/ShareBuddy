@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../models/models.dart';
+import '../services/offline_queue_service.dart';
 import '../state/app_providers.dart';
 import '../utils/split_utils.dart';
 import '../utils/ui_helpers.dart';
@@ -18,15 +19,61 @@ class HomeScreen extends ConsumerStatefulWidget {
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends ConsumerState<HomeScreen> {
+class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObserver {
   int _tabIndex = 0; // 0: Home, 1: Friends, 2: Activity, 3: Account
   String _searchQuery = '';
   String _activityFilter = 'all'; // 'all' | 'lent' | 'borrowed'
   final Set<String> _collapsedActivityGroups = {};
+  bool _syncingQueue = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncPendingQueue(silent: true);
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _syncPendingQueue(silent: true);
+    }
+  }
+
+  Future<void> _syncPendingQueue({bool silent = false}) async {
+    if (_syncingQueue) return;
+    _syncingQueue = true;
+    try {
+      final res = await syncOfflineQueueAndRefresh(ref);
+      if (!silent && mounted) {
+        if (res.synced > 0) {
+          _showToast(
+            'Synced ${res.synced} offline expense${res.synced == 1 ? '' : 's'}!',
+          );
+        } else if (res.failed > 0) {
+          _showToast('Still offline — will sync automatically when online.');
+        } else {
+          _showToast('Everything is already synced.');
+        }
+      }
+    } finally {
+      _syncingQueue = false;
+    }
+  }
 
   Future<void> _refreshAll() async {
+    await _syncPendingQueue(silent: true);
     ref.invalidate(groupsProvider);
     ref.invalidate(summaryProvider);
+    ref.invalidate(offlineQueueProvider);
   }
 
   void _showToast(String msg) {
@@ -49,6 +96,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final nameCtrl = TextEditingController();
     String currency = 'INR';
     String groupType = 'trip';
+    String tripMode = 'friends';
     String? avatarData;
     Uint8List? previewBytes;
     bool busy = false;
@@ -159,6 +207,36 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         : 'For trips & events with per-head cost & completion archive.',
                     style: const TextStyle(fontSize: 11, color: AppPalette.slate500),
                   ),
+                  if (!isCircle) ...[
+                    const SizedBox(height: 12),
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(
+                          value: 'friends',
+                          label: Text('Friends', style: TextStyle(fontSize: 12)),
+                          icon: Icon(Icons.person_outline_rounded, size: 16),
+                        ),
+                        ButtonSegment(
+                          value: 'family',
+                          label: Text('Family Trip', style: TextStyle(fontSize: 12)),
+                          icon: Icon(Icons.family_restroom_rounded, size: 16),
+                        ),
+                      ],
+                      selected: {tripMode},
+                      onSelectionChanged: (sel) {
+                        if (sel.isNotEmpty) {
+                          setDialogState(() => tripMode = sel.first);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      tripMode == 'family'
+                          ? 'Group adults by family/couple. Bills roll up & settle family-to-family (adults only).'
+                          : 'Individual split mode — each member settles separately.',
+                      style: const TextStyle(fontSize: 11, color: AppPalette.slate500),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   TextField(
                     controller: nameCtrl,
@@ -211,6 +289,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 name: nameCtrl.text.trim(),
                                 currency: currency,
                                 groupType: groupType,
+                                tripMode: tripMode,
                                 avatarData: avatarData,
                               );
                           await _refreshAll();
@@ -1325,6 +1404,140 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  Future<void> _archiveGroupFromHome(GroupSummary group) async {
+    try {
+      await ref.read(apiClientProvider).archiveGroup(group.id);
+      await _refreshAll();
+      _showToast('Archived "${group.name}". View anytime in Archived Trips.');
+    } catch (e) {
+      _showToast(e.toString());
+    }
+  }
+
+  Future<void> _openArchivedTripsSheet(List<GroupSummary> archivedGroups) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.of(context).card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) {
+        final colors = AppColors.of(ctx);
+        var items = List<GroupSummary>.from(archivedGroups);
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Archived Trips (${items.length})',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          icon: Icon(Icons.close_rounded, color: colors.textSecondary),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Tap a trip to view full expense history or tap Unarchive to bring it back to Home.',
+                      style: TextStyle(fontSize: 12, color: colors.textMuted),
+                    ),
+                    const SizedBox(height: 14),
+                    if (items.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 28),
+                        child: Text(
+                          'No archived trips yet. Complete a trip first, then tap Archive.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 13, color: colors.textMuted),
+                        ),
+                      )
+                    else
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: MediaQuery.of(ctx).size.height * 0.55,
+                        ),
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: items.length,
+                          separatorBuilder: (_, __) => Divider(height: 1, color: colors.divider),
+                          itemBuilder: (_, idx) {
+                            final g = items[idx];
+                            return ListTile(
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                              onTap: () {
+                                Navigator.pop(ctx);
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => GroupDetailScreen(groupId: g.id),
+                                  ),
+                                );
+                              },
+                              leading: GroupAvatar(
+                                groupId: g.id,
+                                name: g.name,
+                                isCircle: g.isCircle,
+                                avatarBytes: g.avatarBytes,
+                                size: 42,
+                                radius: 14,
+                                emojiSize: 18,
+                              ),
+                              title: Text(
+                                g.name,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.textPrimary,
+                                ),
+                              ),
+                              subtitle: Text(
+                                '${g.memberCount} members • Total ${formatCents(g.totalGroupSpendCents, currency: g.currency)}',
+                                style: TextStyle(fontSize: 11, color: colors.textMuted),
+                              ),
+                              trailing: TextButton(
+                                onPressed: () async {
+                                  try {
+                                    await ref.read(apiClientProvider).unarchiveGroup(g.id);
+                                    setSheetState(() => items.removeWhere((x) => x.id == g.id));
+                                    await _refreshAll();
+                                    _showToast('Restored "${g.name}" to Completed Trips.');
+                                  } catch (e) {
+                                    _showToast(e.toString());
+                                  }
+                                },
+                                child: const Text(
+                                  'Unarchive',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   // ---- TAB 0: DASHBOARD / HOME ----
   Widget _buildDashboardTab(
     AppUser? user,
@@ -1332,8 +1545,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     AsyncValue<OverallSummary?> summaryAsync,
   ) {
     final groups = groupsAsync.valueOrNull ?? const <GroupSummary>[];
-    final activeGroups = groups.where((g) => !g.isCompleted).toList();
-    final completedGroups = groups.where((g) => g.isCompleted).toList();
+    final activeGroups = groups.where((g) => !g.isCompleted && !g.isArchived).toList();
+    final completedGroups = groups.where((g) => g.isCompleted && !g.isArchived).toList();
+    final archivedGroups = groups.where((g) => g.isArchived).toList();
+    final pendingQueue = ref.watch(offlineQueueProvider).valueOrNull ?? const <QueuedExpenseMutation>[];
+    final isOfflineCache = ref.read(apiClientProvider).lastReadWasOfflineCache;
     final summary = summaryAsync.valueOrNull;
     final netCents = summary?.netCents ?? 0;
     final owedToYou = summary?.totalOwedToYouCents ?? 0;
@@ -1577,6 +1793,53 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               }),
             ],
 
+            if (pendingQueue.isNotEmpty || isOfflineCache) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 14),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: colors.amberBg,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: colors.amberBorder),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      pendingQueue.isNotEmpty
+                          ? Icons.cloud_upload_outlined
+                          : Icons.cloud_off_rounded,
+                      size: 18,
+                      color: colors.amberText,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        pendingQueue.isNotEmpty
+                            ? '${pendingQueue.length} offline expense${pendingQueue.length == 1 ? '' : 's'} queued for sync'
+                            : 'Offline mode — showing saved trip cache',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: colors.amberText,
+                        ),
+                      ),
+                    ),
+                    if (pendingQueue.isNotEmpty)
+                      TextButton(
+                        onPressed: () => _syncPendingQueue(silent: false),
+                        style: TextButton.styleFrom(
+                          foregroundColor: colors.amberText,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        child: const Text(
+                          'Sync Now',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
             if (summary != null && summary.paymentReminders.isNotEmpty) ...[
               Builder(builder: (_) {
                 final firstAlert = summary.paymentReminders.first;
@@ -1917,78 +2180,138 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           itemBuilder: (_, idx) => _buildGroupCard(activeGroups[idx], colors),
                         ),
                       ),
-                    if (completedGroups.isNotEmpty) ...[
+                    if (completedGroups.isNotEmpty || archivedGroups.isNotEmpty) ...[
                       const SizedBox(height: 22),
-                      Text(
-                        'Completed Trips (${completedGroups.length})',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: colors.textSecondary,
-                        ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Completed Trips (${completedGroups.length})',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                          if (archivedGroups.isNotEmpty)
+                            TextButton.icon(
+                              onPressed: () => _openArchivedTripsSheet(archivedGroups),
+                              icon: const Icon(Icons.inventory_2_outlined, size: 15),
+                              label: Text(
+                                'Archived (${archivedGroups.length})',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                              ),
+                              style: TextButton.styleFrom(
+                                foregroundColor: colors.textSecondary,
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            ),
+                        ],
                       ),
                       const SizedBox(height: 10),
-                      Container(
-                        decoration: BoxDecoration(
-                          color: colors.card,
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(color: colors.border),
-                        ),
-                        child: Column(
-                          children: [
-                            for (var i = 0; i < completedGroups.length; i++) ...[
-                              if (i > 0) Divider(height: 1, color: colors.divider),
-                              ListTile(
-                                onTap: () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          GroupDetailScreen(groupId: completedGroups[i].id),
-                                    ),
-                                  );
-                                },
-                                leading: GroupAvatar(
-                                  groupId: completedGroups[i].id,
-                                  name: completedGroups[i].name,
-                                  isCircle: completedGroups[i].isCircle,
-                                  avatarBytes: completedGroups[i].avatarBytes,
-                                  size: 42,
-                                  radius: 14,
-                                  emojiSize: 18,
-                                ),
-                                title: Text(
-                                  completedGroups[i].name,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
-                                    color: colors.textPrimary,
-                                  ),
-                                ),
-                                subtitle: Text(
-                                  '${completedGroups[i].memberCount} members • Total ${formatCents(completedGroups[i].totalGroupSpendCents, currency: completedGroups[i].currency)}',
-                                  style: TextStyle(fontSize: 11, color: colors.textMuted),
-                                ),
-                                trailing: Container(
-                                  padding:
-                                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: colors.pillBg,
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
+                      if (completedGroups.isEmpty)
+                        InkWell(
+                          onTap: () => _openArchivedTripsSheet(archivedGroups),
+                          borderRadius: BorderRadius.circular(18),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                            decoration: BoxDecoration(
+                              color: colors.card,
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(color: colors.border),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(Icons.inventory_2_outlined, size: 18, color: colors.textMuted),
+                                const SizedBox(width: 10),
+                                Expanded(
                                   child: Text(
-                                    'Completed',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: colors.textSecondary,
-                                    ),
+                                    'All completed trips are archived (${archivedGroups.length}). Tap to view or restore.',
+                                    style: TextStyle(fontSize: 12, color: colors.textSecondary),
                                   ),
                                 ),
-                              ),
+                                Icon(Icons.chevron_right_rounded, color: colors.textMuted),
+                              ],
+                            ),
+                          ),
+                        )
+                      else
+                        Container(
+                          decoration: BoxDecoration(
+                            color: colors.card,
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(color: colors.border),
+                          ),
+                          child: Column(
+                            children: [
+                              for (var i = 0; i < completedGroups.length; i++) ...[
+                                if (i > 0) Divider(height: 1, color: colors.divider),
+                                ListTile(
+                                  onTap: () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) =>
+                                            GroupDetailScreen(groupId: completedGroups[i].id),
+                                      ),
+                                    );
+                                  },
+                                  leading: GroupAvatar(
+                                    groupId: completedGroups[i].id,
+                                    name: completedGroups[i].name,
+                                    isCircle: completedGroups[i].isCircle,
+                                    avatarBytes: completedGroups[i].avatarBytes,
+                                    size: 42,
+                                    radius: 14,
+                                    emojiSize: 18,
+                                  ),
+                                  title: Text(
+                                    completedGroups[i].name,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: colors.textPrimary,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    '${completedGroups[i].memberCount} members • Total ${formatCents(completedGroups[i].totalGroupSpendCents, currency: completedGroups[i].currency)}',
+                                    style: TextStyle(fontSize: 11, color: colors.textMuted),
+                                  ),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        padding:
+                                            const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                        decoration: BoxDecoration(
+                                          color: colors.pillBg,
+                                          borderRadius: BorderRadius.circular(999),
+                                        ),
+                                        child: Text(
+                                          'Completed',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: colors.textSecondary,
+                                          ),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Archive trip',
+                                        onPressed: () =>
+                                            _archiveGroupFromHome(completedGroups[i]),
+                                        icon: Icon(
+                                          Icons.archive_outlined,
+                                          size: 19,
+                                          color: colors.textMuted,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
-                      ),
                     ],
                   ],
                 );
@@ -2099,20 +2422,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (isCircle)
+                if (isCircle || g.isFamilyTrip)
                   Container(
                     margin: const EdgeInsets.only(bottom: 4),
                     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                     decoration: BoxDecoration(
-                      color: colors.violetBg,
+                      color: isCircle ? colors.violetBg : colors.emeraldBg,
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
-                      'Circle',
+                      isCircle ? 'Circle' : 'Family Trip',
                       style: TextStyle(
                         fontSize: 9,
                         fontWeight: FontWeight.w800,
-                        color: colors.violetText,
+                        color: isCircle ? colors.violetText : colors.emeraldText,
                       ),
                     ),
                   ),
@@ -3040,6 +3363,37 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
               child: Column(
                 children: [
+                  Builder(builder: (_) {
+                    final allGroups = ref.watch(groupsProvider).valueOrNull ?? const <GroupSummary>[];
+                    final archived = allGroups.where((g) => g.isArchived).toList();
+                    return Column(
+                      children: [
+                        ListTile(
+                          onTap: () => _openArchivedTripsSheet(archived),
+                          leading: Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: colors.emeraldBg,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Icon(Icons.inventory_2_outlined,
+                                size: 20, color: colors.emeraldText),
+                          ),
+                          title: Text(
+                            'Archived Trips (${archived.length})',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: colors.textPrimary,
+                            ),
+                          ),
+                          trailing: Icon(Icons.chevron_right_rounded, color: colors.textMuted),
+                        ),
+                        Divider(height: 1, color: colors.divider),
+                      ],
+                    );
+                  }),
                   ListTile(
                     onTap: () => ref.read(authProvider.notifier).logout(),
                     leading: Container(

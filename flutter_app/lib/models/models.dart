@@ -18,6 +18,8 @@ class AppUser {
   final String? avatarData;
   final String? upiId;
   final String? whatsappPhone;
+  final bool isGuest;
+  final String? familyGroup;
   final Uint8List? avatarBytes;
 
   AppUser({
@@ -27,6 +29,8 @@ class AppUser {
     this.avatarData,
     this.upiId,
     this.whatsappPhone,
+    this.isGuest = false,
+    this.familyGroup,
   }) : avatarBytes = decodeAvatarBytes(avatarData);
 
   String get shortName {
@@ -39,10 +43,12 @@ class AppUser {
     return AppUser(
       id: json['id'] as String,
       name: json['name'] as String,
-      email: json['email'] as String,
+      email: (json['email'] as String?) ?? '',
       avatarData: json['avatarData'] as String?,
       upiId: json['upiId'] as String?,
       whatsappPhone: json['whatsappPhone'] as String?,
+      isGuest: json['isGuest'] == true || json['isGuest'] == 1,
+      familyGroup: json['familyGroup'] as String?,
     );
   }
 
@@ -53,6 +59,8 @@ class AppUser {
         if (avatarData != null) 'avatarData': avatarData,
         if (upiId != null) 'upiId': upiId,
         if (whatsappPhone != null) 'whatsappPhone': whatsappPhone,
+        if (isGuest) 'isGuest': true,
+        if (familyGroup != null) 'familyGroup': familyGroup,
       };
 }
 
@@ -64,10 +72,13 @@ class GroupSummary {
   final String createdBy;
   final String? createdByName;
   final String groupType; // 'trip' | 'circle'
+  final String tripMode; // 'friends' | 'family'
   final String status;
   final String? completedAt;
   final String? completedBy;
   final String? completedByName;
+  final bool archived;
+  final String? archivedAt;
   final String? avatarData;
   final Uint8List? avatarBytes;
   final String createdAt;
@@ -87,10 +98,13 @@ class GroupSummary {
     required this.createdBy,
     this.createdByName,
     this.groupType = 'trip',
+    this.tripMode = 'friends',
     this.status = 'active',
     this.completedAt,
     this.completedBy,
     this.completedByName,
+    this.archived = false,
+    this.archivedAt,
     this.avatarData,
     required this.createdAt,
     required this.memberCount,
@@ -104,6 +118,8 @@ class GroupSummary {
 
   bool get isCompleted => status == 'completed';
   bool get isCircle => groupType == 'circle';
+  bool get isFamilyTrip => !isCircle && tripMode == 'family';
+  bool get isArchived => archived;
 
   factory GroupSummary.fromJson(Map<String, dynamic> json) {
     final rawMembers = (json['members'] as List<dynamic>? ?? []);
@@ -115,10 +131,13 @@ class GroupSummary {
       createdBy: (json['createdBy'] as String?) ?? '',
       createdByName: json['createdByName'] as String?,
       groupType: (json['groupType'] as String?) ?? 'trip',
+      tripMode: (json['tripMode'] as String?) ?? 'friends',
       status: (json['status'] as String?) ?? 'active',
       completedAt: json['completedAt'] as String?,
       completedBy: json['completedBy'] as String?,
       completedByName: json['completedByName'] as String?,
+      archived: json['archived'] == true || json['archived'] == 1,
+      archivedAt: json['archivedAt'] as String?,
       avatarData: json['avatarData'] as String?,
       createdAt: (json['createdAt'] as String?) ?? '',
       memberCount: (json['memberCount'] as num?)?.toInt() ?? 1,
@@ -165,6 +184,8 @@ class ExpenseItem {
   final String category;
   final String expenseDate;
   final String createdAt;
+  final bool isPendingSync;
+  final String? localQueueId;
   final List<ExpenseSplitItem> splits;
 
   const ExpenseItem({
@@ -178,6 +199,8 @@ class ExpenseItem {
     required this.category,
     required this.expenseDate,
     required this.createdAt,
+    this.isPendingSync = false,
+    this.localQueueId,
     required this.splits,
   });
 
@@ -333,6 +356,8 @@ class SimplifiedDebt {
   final String toUserId;
   final String toUserName;
   final int amountCents;
+  final String? fromFamilyName;
+  final String? toFamilyName;
 
   const SimplifiedDebt({
     required this.fromUserId,
@@ -340,6 +365,8 @@ class SimplifiedDebt {
     required this.toUserId,
     required this.toUserName,
     required this.amountCents,
+    this.fromFamilyName,
+    this.toFamilyName,
   });
 
   factory SimplifiedDebt.fromJson(Map<String, dynamic> json) {
@@ -349,6 +376,8 @@ class SimplifiedDebt {
       toUserId: json['toUserId'] as String,
       toUserName: json['toUserName'] as String,
       amountCents: (json['amountCents'] as num).toInt(),
+      fromFamilyName: json['fromFamilyName'] as String?,
+      toFamilyName: json['toFamilyName'] as String?,
     );
   }
 }

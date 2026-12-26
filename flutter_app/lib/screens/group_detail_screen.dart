@@ -6,10 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/models.dart';
+import '../services/offline_queue_service.dart';
 import '../state/app_providers.dart';
 import '../utils/csv_export.dart';
 import '../utils/split_utils.dart';
@@ -31,6 +31,10 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
 
   Future<void> _addMemberDialog(GroupDetail detail) async {
     final emailCtrl = TextEditingController();
+    final guestNameCtrl = TextEditingController();
+    final guestPhoneCtrl = TextEditingController();
+    final guestUpiCtrl = TextEditingController();
+    bool guestMode = false;
     String? err;
     bool busy = false;
 
@@ -39,7 +43,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
     final knownFriendsMap = <String, AppUser>{};
     for (final g in allGroups) {
       for (final m in g.members) {
-        if (!existingIds.contains(m.id) && m.email.isNotEmpty) {
+        if (!existingIds.contains(m.id) && !m.isGuest && m.email.isNotEmpty) {
           knownFriendsMap.putIfAbsent(m.id, () => m);
         }
       }
@@ -51,76 +55,140 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Add Member'),
+          title: Text(detail.group.isCircle ? 'Add Circle Member' : 'Add Member'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (quickFriends.isNotEmpty) ...[
-                  const Text(
-                    'Quick add from previous groups:',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final friend in quickFriends)
-                        ActionChip(
-                          avatar: UserAvatar(
-                            userId: friend.id,
-                            name: friend.name,
-                            avatarBytes: friend.avatarBytes,
-                            size: 22,
-                            radius: 11,
-                            fontSize: 9,
-                          ),
-                          label: Text(friend.name, style: const TextStyle(fontSize: 12)),
-                          onPressed: busy
-                              ? null
-                              : () async {
-                                  setDialogState(() {
-                                    busy = true;
-                                    err = null;
-                                  });
-                                  try {
-                                    await ref.read(apiClientProvider).addMemberByEmail(
-                                          groupId: detail.group.id,
-                                          email: friend.email,
-                                        );
-                                    ref.invalidate(groupDetailProvider(widget.groupId));
-                                    ref.invalidate(groupsProvider);
-                                    ref.invalidate(summaryProvider);
-                                    if (ctx.mounted) Navigator.pop(ctx);
-                                  } catch (e) {
-                                    setDialogState(() {
-                                      busy = false;
-                                      err = e.toString();
-                                    });
-                                  }
-                                },
-                        ),
+                if (detail.group.isCircle) ...[
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(
+                        value: false,
+                        label: Text('App User', style: TextStyle(fontSize: 12)),
+                        icon: Icon(Icons.person_outline_rounded, size: 16),
+                      ),
+                      ButtonSegment(
+                        value: true,
+                        label: Text('Guest Member', style: TextStyle(fontSize: 12)),
+                        icon: Icon(Icons.badge_outlined, size: 16),
+                      ),
                     ],
+                    selected: {guestMode},
+                    onSelectionChanged: busy
+                        ? null
+                        : (sel) {
+                            if (sel.isNotEmpty) {
+                              setDialogState(() {
+                                guestMode = sel.first;
+                                err = null;
+                              });
+                            }
+                          },
                   ),
-                  const SizedBox(height: 14),
-                  const Divider(),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                 ],
-                Text(
-                  'Or share invite code ${detail.group.inviteCode} / enter email:',
-                  style: const TextStyle(fontSize: 13),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: emailCtrl,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(
-                    labelText: 'Friend Email',
-                    border: OutlineInputBorder(),
+                if (!guestMode) ...[
+                  if (quickFriends.isNotEmpty) ...[
+                    const Text(
+                      'Quick add from previous groups:',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final friend in quickFriends)
+                          ActionChip(
+                            avatar: UserAvatar(
+                              userId: friend.id,
+                              name: friend.name,
+                              avatarBytes: friend.avatarBytes,
+                              size: 22,
+                              radius: 11,
+                              fontSize: 9,
+                            ),
+                            label: Text(friend.name, style: const TextStyle(fontSize: 12)),
+                            onPressed: busy
+                                ? null
+                                : () async {
+                                    setDialogState(() {
+                                      busy = true;
+                                      err = null;
+                                    });
+                                    try {
+                                      await ref.read(apiClientProvider).addMemberByEmail(
+                                            groupId: detail.group.id,
+                                            email: friend.email,
+                                          );
+                                      ref.invalidate(groupDetailProvider(widget.groupId));
+                                      ref.invalidate(groupsProvider);
+                                      ref.invalidate(summaryProvider);
+                                      if (ctx.mounted) Navigator.pop(ctx);
+                                    } catch (e) {
+                                      setDialogState(() {
+                                        busy = false;
+                                        err = e.toString();
+                                      });
+                                    }
+                                  },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    const Divider(),
+                    const SizedBox(height: 10),
+                  ],
+                  Text(
+                    'Or share invite code ${detail.group.inviteCode} / enter email:',
+                    style: const TextStyle(fontSize: 13),
                   ),
-                ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(
+                      labelText: 'Friend Email',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ] else ...[
+                  const Text(
+                    'Add someone without an app account. Track their splits and send Pay Info / receipts directly on WhatsApp.',
+                    style: TextStyle(fontSize: 12, color: AppPalette.slate500),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: guestNameCtrl,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      labelText: 'Guest Name *',
+                      hintText: 'e.g. Arun (Office)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: guestPhoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: 'WhatsApp Number (Optional)',
+                      hintText: '10-digit or +91...',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: guestUpiCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'UPI ID (Optional)',
+                      hintText: 'name@bank',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
                 if (err != null) ...[
                   const SizedBox(height: 8),
                   Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12)),
@@ -139,10 +207,19 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                         err = null;
                       });
                       try {
-                        await ref.read(apiClientProvider).addMemberByEmail(
-                              groupId: detail.group.id,
-                              email: emailCtrl.text.trim(),
-                            );
+                        if (guestMode) {
+                          await ref.read(apiClientProvider).addGuestMember(
+                                groupId: detail.group.id,
+                                name: guestNameCtrl.text.trim(),
+                                whatsappPhone: guestPhoneCtrl.text.trim(),
+                                upiId: guestUpiCtrl.text.trim(),
+                              );
+                        } else {
+                          await ref.read(apiClientProvider).addMemberByEmail(
+                                groupId: detail.group.id,
+                                email: emailCtrl.text.trim(),
+                              );
+                        }
                         ref.invalidate(groupDetailProvider(widget.groupId));
                         ref.invalidate(groupsProvider);
                         ref.invalidate(summaryProvider);
@@ -154,7 +231,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                         });
                       }
                     },
-              child: Text(busy ? 'Adding...' : 'Add'),
+              child: Text(busy ? 'Adding...' : (guestMode ? 'Add Guest' : 'Add')),
             ),
           ],
         ),
@@ -263,6 +340,172 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
     }
   }
 
+  Future<void> _archiveGroup(GroupDetail detail) async {
+    try {
+      await ref.read(apiClientProvider).archiveGroup(detail.group.id);
+      ref.invalidate(groupDetailProvider(widget.groupId));
+      ref.invalidate(groupsProvider);
+      ref.invalidate(summaryProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Trip archived. Access anytime from Home / Account.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    }
+  }
+
+  Future<void> _unarchiveGroup(GroupDetail detail) async {
+    try {
+      await ref.read(apiClientProvider).unarchiveGroup(detail.group.id);
+      ref.invalidate(groupDetailProvider(widget.groupId));
+      ref.invalidate(groupsProvider);
+      ref.invalidate(summaryProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Restored to Completed Trips.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    }
+  }
+
+  Future<void> _openSetFamilyDialog(GroupDetail detail, AppUser member) async {
+    final existingFamilies = detail.members
+        .map((m) => m.familyGroup?.trim() ?? '')
+        .where((f) => f.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    final familyCtrl = TextEditingController(text: member.familyGroup ?? '');
+    bool busy = false;
+    String? err;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('Link Family • ${member.shortName}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Members in the same family share one pooled settlement balance (no spouse-to-spouse transfers).',
+                  style: TextStyle(fontSize: 12, color: AppPalette.slate500),
+                ),
+                const SizedBox(height: 12),
+                if (existingFamilies.isNotEmpty) ...[
+                  const Text(
+                    'Tap an existing family:',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final f in existingFamilies)
+                        ActionChip(
+                          label: Text(f, style: const TextStyle(fontSize: 12)),
+                          onPressed: busy
+                              ? null
+                              : () => setDialogState(() => familyCtrl.text = f),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                TextField(
+                  controller: familyCtrl,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: InputDecoration(
+                    labelText: 'Family Name',
+                    hintText: 'e.g. ${member.shortName} Family',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                if (err != null) ...[
+                  const SizedBox(height: 8),
+                  Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            if ((member.familyGroup ?? '').isNotEmpty)
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        setDialogState(() => busy = true);
+                        try {
+                          await ref.read(apiClientProvider).setMemberFamilyGroup(
+                                groupId: detail.group.id,
+                                userId: member.id,
+                                familyGroup: null,
+                              );
+                          ref.invalidate(groupDetailProvider(widget.groupId));
+                          ref.invalidate(groupsProvider);
+                          ref.invalidate(summaryProvider);
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        } catch (e) {
+                          setDialogState(() {
+                            busy = false;
+                            err = e.toString();
+                          });
+                        }
+                      },
+                child: const Text('Unlink', style: TextStyle(color: Colors.red)),
+              ),
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        busy = true;
+                        err = null;
+                      });
+                      try {
+                        await ref.read(apiClientProvider).setMemberFamilyGroup(
+                              groupId: detail.group.id,
+                              userId: member.id,
+                              familyGroup: familyCtrl.text.trim(),
+                            );
+                        ref.invalidate(groupDetailProvider(widget.groupId));
+                        ref.invalidate(groupsProvider);
+                        ref.invalidate(summaryProvider);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      } catch (e) {
+                        setDialogState(() {
+                          busy = false;
+                          err = e.toString();
+                        });
+                      }
+                    },
+              child: Text(busy ? 'Saving...' : 'Save Family'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _openSettleSheet(
     GroupDetail detail,
     String currentUserId, {
@@ -316,8 +559,31 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
     );
 
     if (settled == true && mounted) {
+      final friendId = targetUserId ?? fromUserId ?? toUserId;
+      final friend = friendId == null
+          ? null
+          : detail.members.where((m) => m.id == friendId).firstOrNull;
+      final amtText = suggestedCents != null
+          ? formatCents(suggestedCents, currency: detail.group.currency)
+          : '';
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Receipt confirmed & balance settled!')),
+        SnackBar(
+          content: const Text('Receipt confirmed & balance settled!'),
+          action: friend != null
+              ? SnackBarAction(
+                  label: 'WhatsApp Receipt',
+                  onPressed: () {
+                    final msg =
+                        'Settled in *${detail.group.name}*${amtText.isNotEmpty ? ' ($amtText)' : ''}. Payment receipt confirmed in XpenseSplit!';
+                    _launchWhatsAppMessage(
+                      msg,
+                      phone: friend.whatsappPhone,
+                      fallbackSubject: '${detail.group.name} Settlement Receipt',
+                    );
+                  },
+                )
+              : null,
+        ),
       );
     }
   }
@@ -1333,7 +1599,9 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              'Completed (read-only history). Only ${detail.group.createdByName ?? 'the creator'} can reopen this group.',
+                              detail.group.isArchived
+                                  ? 'Archived (read-only history). Only ${detail.group.createdByName ?? 'the creator'} can reopen this group.'
+                                  : 'Completed (read-only history). Only ${detail.group.createdByName ?? 'the creator'} can reopen this group.',
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
@@ -1341,8 +1609,26 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                               ),
                             ),
                           ),
+                          const SizedBox(width: 8),
+                          TextButton(
+                            onPressed: () => detail.group.isArchived
+                                ? _unarchiveGroup(detail)
+                                : _archiveGroup(detail),
+                            style: TextButton.styleFrom(
+                              backgroundColor: colors.card,
+                              foregroundColor: colors.textPrimary,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              minimumSize: Size.zero,
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10)),
+                            ),
+                            child: Text(
+                              detail.group.isArchived ? 'Unarchive' : 'Archive',
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                            ),
+                          ),
                           if (isCreator) ...[
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 6),
                             TextButton(
                               onPressed: () => _reopenGroup(detail),
                               style: TextButton.styleFrom(
@@ -1517,6 +1803,10 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
 
   Widget _buildExpensesTab(GroupDetail detail, String? currentUserId, String currency) {
     final totalSpendCents = detail.expenses.fold<int>(0, (acc, e) => acc + e.amountCents);
+    final pendingItems =
+        ref.watch(pendingExpensesProvider(detail.group.id)).valueOrNull ??
+            const <QueuedExpenseMutation>[];
+    final memberNameMap = {for (final m in detail.members) m.id: m.name};
     final groupedByMonth = <String, List<ExpenseItem>>{};
     for (final exp in detail.expenses) {
       final month = formatMonthLabel(exp.expenseDate.isNotEmpty ? exp.expenseDate : exp.createdAt);
@@ -1527,6 +1817,92 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (pendingItems.isNotEmpty) ...[
+          Container(
+            margin: const EdgeInsets.only(bottom: 14),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: colors.amberBg,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: colors.amberBorder),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.cloud_upload_outlined, size: 18, color: colors.amberText),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'PENDING OFFLINE SYNC (${pendingItems.length})',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.5,
+                          color: colors.amberText,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () async {
+                        final res = await syncOfflineQueueAndRefresh(ref);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                res.synced > 0
+                                    ? 'Synced ${res.synced} expense${res.synced == 1 ? '' : 's'}!'
+                                    : 'Still offline — queued safely.',
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      style: TextButton.styleFrom(
+                        foregroundColor: colors.amberText,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('Sync Now',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                for (final q in pendingItems) ...[
+                  Builder(builder: (_) {
+                    final item = q.toPendingExpenseItem(memberNameMap);
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${item.description} • Paid by ${item.paidByName}',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: colors.textPrimary,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            formatCents(item.amountCents, currency: currency),
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: colors.amberText,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                ],
+              ],
+            ),
+          ),
+        ],
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
@@ -1725,7 +2101,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
             ),
           ),
         ],
-        if (detail.expenses.isEmpty && detail.settlements.isEmpty)
+        if (detail.expenses.isEmpty && detail.settlements.isEmpty && pendingItems.isEmpty)
           Container(
             padding: const EdgeInsets.all(28),
             decoration: BoxDecoration(
@@ -1964,130 +2340,6 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                     ],
                   ),
                 ),
-                Builder(builder: (_) {
-                  final payer = detail.members.where((m) => m.id == exp.paidBy).firstOrNull;
-                  final payerUpi = payer?.upiId?.trim() ?? '';
-                  if (payer == null || payerUpi.isEmpty) {
-                    return const SizedBox.shrink();
-                  }
-                  final myShare = currentUserId != null ? (splitMap[currentUserId] ?? 0) : 0;
-                  final qrData = buildUpiQrPayload(
-                    upiId: payerUpi,
-                    name: payer.name,
-                    currency: currency,
-                  );
-                  return Container(
-                    margin: const EdgeInsets.only(top: 14),
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: colors.cardAlt,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: colors.emeraldBorder),
-                    ),
-                    child: Row(
-                      children: [
-                        GestureDetector(
-                          onTap: () => showUpiQrDialog(
-                            context: ctx,
-                            upiId: payerUpi,
-                            name: payer.name,
-                            currency: currency,
-                            subtitle: myShare > 0
-                                ? 'Your share: ${formatCents(myShare, currency: currency)}'
-                                : 'Scan to pay ${payer.name}',
-                          ),
-                          child: Container(
-                            padding: const EdgeInsets.all(6),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: QrImageView(
-                              data: qrData,
-                              version: QrVersions.auto,
-                              size: 76,
-                              backgroundColor: Colors.white,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'PAY ${payer.shortName.toUpperCase()} VIA QR',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 0.6,
-                                  color: colors.emeraldText,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                payerUpi,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: colors.textPrimary,
-                                ),
-                              ),
-                              if (myShare > 0 && currentUserId != payer.id)
-                                Text(
-                                  'Your share: ${formatCents(myShare, currency: currency)}',
-                                  style: TextStyle(fontSize: 11, color: colors.textMuted),
-                                ),
-                              const SizedBox(height: 4),
-                              Wrap(
-                                spacing: 8,
-                                children: [
-                                  GestureDetector(
-                                    onTap: () => showUpiQrDialog(
-                                      context: ctx,
-                                      upiId: payerUpi,
-                                      name: payer.name,
-                                      currency: currency,
-                                      subtitle: myShare > 0
-                                          ? 'Your share: ${formatCents(myShare, currency: currency)}'
-                                          : 'Scan to pay ${payer.name}',
-                                    ),
-                                    child: Text(
-                                      'Enlarge QR',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        color: colors.emeraldText,
-                                      ),
-                                    ),
-                                  ),
-                                  GestureDetector(
-                                    onTap: () async {
-                                      await Clipboard.setData(ClipboardData(text: payerUpi));
-                                      if (ctx.mounted) {
-                                        ScaffoldMessenger.of(ctx).showSnackBar(
-                                          SnackBar(content: Text('Copied $payerUpi')),
-                                        );
-                                      }
-                                    },
-                                    child: Text(
-                                      'Copy UPI',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        color: colors.textSecondary,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                }),
                 const SizedBox(height: 16),
                 Text(
                   detail.group.isCircle
@@ -2630,6 +2882,15 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                                         color: colors.textPrimary,
                                       ),
                                     ),
+                                    if (d.fromFamilyName != null || d.toFamilyName != null)
+                                      Text(
+                                        'Family: ${d.fromFamilyName ?? d.fromUserName} -> ${d.toFamilyName ?? d.toUserName}',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: colors.emeraldText,
+                                        ),
+                                      ),
                                     Text(
                                       formatCents(d.amountCents, currency: currency),
                                       style: const TextStyle(
@@ -2688,23 +2949,24 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                                     ),
                                   ),
                                 if (!isPayer) ...[
-                                  OutlinedButton.icon(
-                                    onPressed: () => _sendDebtReminder(detail, d),
-                                    icon: const Icon(Icons.notifications_active_outlined, size: 14),
-                                    label: const Text(
-                                      'Remind',
-                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                                    ),
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: colors.textSecondary,
-                                      side: BorderSide(color: colors.border),
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                                      minimumSize: Size.zero,
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(11),
+                                  if (memberMap[d.fromUserId]?.isGuest != true)
+                                    OutlinedButton.icon(
+                                      onPressed: () => _sendDebtReminder(detail, d),
+                                      icon: const Icon(Icons.notifications_active_outlined, size: 14),
+                                      label: const Text(
+                                        'Remind',
+                                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                      ),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: colors.textSecondary,
+                                        side: BorderSide(color: colors.border),
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                        minimumSize: Size.zero,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(11),
+                                        ),
                                       ),
                                     ),
-                                  ),
                                   OutlinedButton(
                                     onPressed: () =>
                                         _shareReminderToWhatsApp(detail, d, receiver, currency),
@@ -2717,9 +2979,11 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                                         borderRadius: BorderRadius.circular(11),
                                       ),
                                     ),
-                                    child: const Text(
-                                      'WhatsApp',
-                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                    child: Text(
+                                      memberMap[d.fromUserId]?.isGuest == true
+                                          ? 'WhatsApp Pay Info'
+                                          : 'WhatsApp',
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                                     ),
                                   ),
                                 ],
@@ -2996,6 +3260,29 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
           ),
         ),
         const SizedBox(height: 14),
+        if (detail.group.isFamilyTrip) ...[
+          Container(
+            margin: const EdgeInsets.only(bottom: 14),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: colors.emeraldBg,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: colors.emeraldBorder),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.family_restroom_rounded, color: colors.emeraldText),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Family Trip Mode: Tap "Link Family" on spouses/partners to pool their expenses and settle family-to-family.',
+                    style: TextStyle(fontSize: 12, color: colors.textSecondary),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         Container(
           decoration: BoxDecoration(
             color: colors.card,
@@ -3006,60 +3293,152 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
             children: [
               for (var i = 0; i < detail.members.length; i++) ...[
                 if (i > 0) Divider(height: 1, color: colors.divider),
-                ListTile(
-                  leading: UserAvatar(
-                    userId: detail.members[i].id,
-                    name: detail.members[i].name,
-                    avatarBytes: detail.members[i].avatarBytes,
-                    size: 40,
-                    radius: 14,
-                    fontSize: 12,
-                  ),
-                  title: Text(
-                    detail.members[i].id == detail.group.createdBy
-                        ? '${detail.members[i].name} (Creator)'
-                        : detail.members[i].name,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 14,
-                      color: colors.textPrimary,
+                Builder(builder: (_) {
+                  final member = detail.members[i];
+                  final hasUpi = member.upiId != null && member.upiId!.isNotEmpty;
+                  final hasWa = member.whatsappPhone != null && member.whatsappPhone!.isNotEmpty;
+                  final identityLabel = member.isGuest ? 'Guest member' : member.email;
+                  return ListTile(
+                    leading: UserAvatar(
+                      userId: member.id,
+                      name: member.name,
+                      avatarBytes: member.avatarBytes,
+                      size: 40,
+                      radius: 14,
+                      fontSize: 12,
                     ),
-                  ),
-                  subtitle: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        (detail.members[i].upiId != null && detail.members[i].upiId!.isNotEmpty)
-                            ? '${detail.members[i].email} • UPI: ${detail.members[i].upiId}'
-                            : '${detail.members[i].email} • No UPI ID yet',
-                        style: TextStyle(fontSize: 12, color: colors.textMuted),
-                      ),
-                      if (detail.members[i].whatsappPhone != null &&
-                          detail.members[i].whatsappPhone!.isNotEmpty)
+                    title: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 6,
+                      children: [
                         Text(
-                          'WhatsApp: ${detail.members[i].whatsappPhone}',
+                          member.id == detail.group.createdBy
+                              ? '${member.name} (Creator)'
+                              : member.name,
                           style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: colors.emeraldText,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                            color: colors.textPrimary,
                           ),
                         ),
-                    ],
-                  ),
-                  trailing: (detail.members[i].upiId != null &&
-                          detail.members[i].upiId!.isNotEmpty)
-                      ? IconButton(
-                          tooltip: 'Show Pay QR',
-                          icon: Icon(Icons.qr_code_2_rounded, color: colors.emeraldText),
-                          onPressed: () => showUpiQrDialog(
-                            context: context,
-                            upiId: detail.members[i].upiId!,
-                            name: detail.members[i].name,
-                            currency: detail.group.currency,
+                        if (member.isGuest)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: colors.violetBg,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              'Guest',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: colors.violetText,
+                              ),
+                            ),
                           ),
-                        )
-                      : null,
-                ),
+                      ],
+                    ),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          hasUpi
+                              ? '$identityLabel • UPI: ${member.upiId}'
+                              : '$identityLabel • No UPI ID yet',
+                          style: TextStyle(fontSize: 12, color: colors.textMuted),
+                        ),
+                        if (hasWa)
+                          Text(
+                            'WhatsApp: ${member.whatsappPhone}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: colors.emeraldText,
+                            ),
+                          ),
+                        if (detail.group.isFamilyTrip) ...[
+                          const SizedBox(height: 4),
+                          GestureDetector(
+                            onTap: detail.group.isCompleted
+                                ? null
+                                : () => _openSetFamilyDialog(detail, member),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: (member.familyGroup ?? '').isNotEmpty
+                                    ? colors.emeraldBg
+                                    : colors.pillBg,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: (member.familyGroup ?? '').isNotEmpty
+                                      ? colors.emeraldBorder
+                                      : colors.border,
+                                ),
+                              ),
+                              child: Text(
+                                (member.familyGroup ?? '').isNotEmpty
+                                    ? 'Family: ${member.familyGroup}${detail.group.isCompleted ? '' : ' • Edit'}'
+                                    : (detail.group.isCompleted
+                                        ? 'Individual'
+                                        : '+ Link Family'),
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: (member.familyGroup ?? '').isNotEmpty
+                                      ? colors.emeraldText
+                                      : colors.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (member.isGuest)
+                          IconButton(
+                            tooltip: 'Send WhatsApp Pay Info',
+                            icon: Icon(Icons.share_outlined, color: colors.emeraldText, size: 20),
+                            onPressed: () {
+                              final guestDebt = detail.simplifiedDebts
+                                  .where((d) => d.fromUserId == member.id)
+                                  .firstOrNull;
+                              if (guestDebt != null) {
+                                _shareReminderToWhatsApp(
+                                  detail,
+                                  guestDebt,
+                                  detail.members
+                                      .where((m) => m.id == guestDebt.toUserId)
+                                      .firstOrNull,
+                                  detail.group.currency,
+                                );
+                              } else {
+                                _launchWhatsAppMessage(
+                                  'Hi ${member.name}, here is your update for ${detail.group.name} on XpenseSplit!',
+                                  phone: member.whatsappPhone,
+                                  fallbackSubject: detail.group.name,
+                                );
+                              }
+                            },
+                          ),
+                        if (hasUpi)
+                          IconButton(
+                            tooltip: 'Show Pay QR',
+                            icon: Icon(Icons.qr_code_2_rounded, color: colors.emeraldText),
+                            onPressed: () => showUpiQrDialog(
+                              context: context,
+                              upiId: member.upiId!,
+                              name: member.name,
+                              currency: detail.group.currency,
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                }),
               ],
             ],
           ),

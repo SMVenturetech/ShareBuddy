@@ -7,7 +7,7 @@ import {
   verifyPassword,
   verifyResetOtp,
 } from './auth';
-import { computeMemberBalances, simplifyDebts } from './balances';
+import { computeMemberBalances, simplifyDebts, simplifyDebtsByFamily } from './balances';
 import {
   Env,
   ExpenseRow,
@@ -285,6 +285,7 @@ async function parseAndValidateExpense(
       splits: Array<{ userId: string; shareCents: number }>;
       recurring?: { frequency: 'weekly' | 'monthly'; scheduleRule: string } | null;
       recurringBillId?: string | null;
+      clientMutationId?: string | null;
     }
 > {
   const body = await readBody<{
@@ -297,6 +298,7 @@ async function parseAndValidateExpense(
     splits?: Array<{ userId: string; shareCents: number }>;
     recurring?: { frequency?: string; scheduleRule?: string } | null;
     recurringBillId?: string | null;
+    clientMutationId?: string | null;
   }>(request);
 
   const description = body?.description?.trim() ?? '';
@@ -362,6 +364,7 @@ async function parseAndValidateExpense(
     splits,
     recurring,
     recurringBillId: body?.recurringBillId?.trim() || null,
+    clientMutationId: body?.clientMutationId?.trim() || null,
   };
 }
 
@@ -374,15 +377,26 @@ async function loadGroupDetails(db: D1Database, groupId: string) {
 
   const membersRes = await db
     .prepare(
-      `SELECT u.id, u.name, u.email, u.avatar_data AS avatarData, u.upi_id AS upiId, u.whatsapp_phone AS whatsappPhone
+      `SELECT u.id,
+              u.name,
+              u.email,
+              u.avatar_data AS avatarData,
+              u.upi_id AS upiId,
+              u.whatsapp_phone AS whatsappPhone,
+              COALESCE(u.is_guest, 0) AS isGuest,
+              gm.family_group AS familyGroup
        FROM group_members gm
        JOIN users u ON u.id = gm.user_id
        WHERE gm.group_id = ?
        ORDER BY u.name ASC`
     )
     .bind(groupId)
-    .all<PublicUser>();
-  const members = membersRes.results;
+    .all<PublicUser & { isGuest?: number | boolean }>();
+  const members: PublicUser[] = membersRes.results.map((m) => ({
+    ...m,
+    isGuest: Boolean(m.isGuest),
+    familyGroup: m.familyGroup ?? null,
+  }));
 
   const recurringRes = await db
     .prepare(
@@ -425,7 +439,10 @@ async function loadGroupDetails(db: D1Database, groupId: string) {
   const settlements = settlementsRes.results;
 
   const balances = computeMemberBalances(members, expenses, splits, settlements);
-  const simplifiedDebts = simplifyDebts(balances);
+  const isFamilyTrip = group.group_type !== 'circle' && group.trip_mode === 'family';
+  const simplifiedDebts = isFamilyTrip
+    ? simplifyDebtsByFamily(balances, members, group.created_by)
+    : simplifyDebts(balances);
 
   const memberNameById = new Map(members.map((m) => [m.id, m.name]));
   const splitsByExpense = new Map<string, ExpenseSplitRow[]>();
@@ -513,10 +530,13 @@ async function loadGroupDetails(db: D1Database, groupId: string) {
       createdBy: group.created_by,
       createdByName: memberNameById.get(group.created_by) ?? 'Creator',
       groupType: group.group_type || 'trip',
+      tripMode: group.trip_mode === 'family' ? 'family' : 'individual',
       status: group.status || 'active',
       completedAt: group.completed_at ?? null,
       completedBy: group.completed_by ?? null,
       completedByName: group.completed_by ? memberNameById.get(group.completed_by) ?? null : null,
+      archived: Boolean(group.archived),
+      archivedAt: group.archived_at ?? null,
       avatarData: group.avatar_data ?? null,
       createdAt: group.created_at,
     },
@@ -982,8 +1002,22 @@ export default {
         const summaries = await Promise.all(
           groupsRes.results.map(async (g) => {
             const details = await loadGroupDetails(env.DB, g.id);
-            const myBalance =
+            const isFamily = g.group_type !== 'circle' && g.trip_mode === 'family';
+            let myBalance =
               details?.balances.find((b) => b.userId === currentUser.id)?.netCents ?? 0;
+            if (isFamily && details) {
+              const myFam = details.members.find((m) => m.id === currentUser.id)?.familyGroup?.trim();
+              if (myFam) {
+                const famIds = new Set(
+                  details.members
+                    .filter((m) => m.familyGroup?.trim().toLowerCase() === myFam.toLowerCase())
+                    .map((m) => m.id)
+                );
+                myBalance = details.balances
+                  .filter((b) => famIds.has(b.userId))
+                  .reduce((acc, b) => acc + b.netCents, 0);
+              }
+            }
             const totalGroupSpendCents = (details?.expenses ?? []).reduce(
               (acc, e) => acc + e.amountCents,
               0
@@ -1003,9 +1037,12 @@ export default {
               inviteCode: g.invite_code,
               createdBy: g.created_by,
               groupType: g.group_type || 'trip',
+              tripMode: g.trip_mode === 'family' ? 'family' : 'individual',
               status: g.status || 'active',
               completedAt: g.completed_at ?? null,
               completedBy: g.completed_by ?? null,
+              archived: Boolean(g.archived),
+              archivedAt: g.archived_at ?? null,
               avatarData: g.avatar_data ?? null,
               createdAt: g.created_at,
               memberCount: details?.members.length ?? 1,
@@ -1021,6 +1058,8 @@ export default {
                 avatarData: m.avatarData ?? null,
                 upiId: m.upiId ?? null,
                 whatsappPhone: m.whatsappPhone ?? null,
+                isGuest: Boolean(m.isGuest),
+                familyGroup: m.familyGroup ?? null,
               })),
             };
           })
@@ -1089,7 +1128,21 @@ export default {
         for (const g of groupsRes.results) {
           const details = await loadGroupDetails(env.DB, g.id);
           if (!details) continue;
-          const myNet = details.balances.find((b) => b.userId === currentUser.id)?.netCents ?? 0;
+          const isFamily = g.group_type !== 'circle' && g.trip_mode === 'family';
+          let myNet = details.balances.find((b) => b.userId === currentUser.id)?.netCents ?? 0;
+          if (isFamily) {
+            const myFam = details.members.find((m) => m.id === currentUser.id)?.familyGroup?.trim();
+            if (myFam) {
+              const famIds = new Set(
+                details.members
+                  .filter((m) => m.familyGroup?.trim().toLowerCase() === myFam.toLowerCase())
+                  .map((m) => m.id)
+              );
+              myNet = details.balances
+                .filter((b) => famIds.has(b.userId))
+                .reduce((acc, b) => acc + b.netCents, 0);
+            }
+          }
           if (myNet > 0) totalOwedToYouCents += myNet;
           if (myNet < 0) totalYouOweCents += -myNet;
           perCurrency.set(g.currency, (perCurrency.get(g.currency) ?? 0) + myNet);
@@ -1286,11 +1339,13 @@ export default {
           name?: string;
           currency?: string;
           groupType?: string;
+          tripMode?: string;
           avatarData?: string | null;
         }>(request);
         const name = body?.name?.trim() ?? '';
         const currency = (body?.currency?.trim().toUpperCase() || 'INR').slice(0, 5);
         const groupType = body?.groupType === 'circle' ? 'circle' : 'trip';
+        const tripMode = groupType === 'trip' && body?.tripMode === 'family' ? 'family' : 'friends';
         let avatarData: string | null = null;
         if (typeof body?.avatarData === 'string' && body.avatarData.trim().length > 0) {
           if (body.avatarData.length > 55_000) {
@@ -1307,8 +1362,8 @@ export default {
 
         await env.DB.batch([
           env.DB.prepare(
-            'INSERT INTO groups (id, name, currency, invite_code, created_by, group_type, avatar_data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-          ).bind(groupId, name, currency, inviteCode, currentUser.id, groupType, avatarData, now),
+            'INSERT INTO groups (id, name, currency, invite_code, created_by, group_type, trip_mode, avatar_data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          ).bind(groupId, name, currency, inviteCode, currentUser.id, groupType, tripMode, avatarData, now),
           env.DB.prepare(
             'INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)'
           ).bind(groupId, currentUser.id, now),
@@ -1323,6 +1378,9 @@ export default {
               inviteCode,
               createdBy: currentUser.id,
               groupType,
+              tripMode,
+              archived: false,
+              archivedAt: null,
               avatarData,
               createdAt: now,
               memberCount: 1,
@@ -1444,12 +1502,138 @@ export default {
         }
 
         await env.DB.prepare(
-          "UPDATE groups SET status = 'active', completed_at = NULL, completed_by = NULL WHERE id = ?"
+          "UPDATE groups SET status = 'active', completed_at = NULL, completed_by = NULL, archived = 0, archived_at = NULL WHERE id = ?"
         )
           .bind(groupId)
           .run();
 
         return json({ status: 'active' });
+      }
+
+      const archiveMatch = path.match(/^\/api\/groups\/([^/]+)\/archive$/);
+      if (archiveMatch && method === 'POST') {
+        const groupId = archiveMatch[1];
+        const access = await getGroupAccess(env.DB, groupId, currentUser.id);
+        if (!access) return errorJson('Group not found.', 404);
+        if (!access.isMember) return errorJson('You do not have access to this group.', 403);
+        if (access.group.status !== 'completed') {
+          return errorJson('Complete the trip or group before archiving it.');
+        }
+
+        const now = new Date().toISOString();
+        await env.DB.prepare(
+          'UPDATE groups SET archived = 1, archived_at = ? WHERE id = ?'
+        )
+          .bind(now, groupId)
+          .run();
+
+        return json({ archived: true, archivedAt: now });
+      }
+
+      const unarchiveMatch = path.match(/^\/api\/groups\/([^/]+)\/unarchive$/);
+      if (unarchiveMatch && method === 'POST') {
+        const groupId = unarchiveMatch[1];
+        const access = await getGroupAccess(env.DB, groupId, currentUser.id);
+        if (!access) return errorJson('Group not found.', 404);
+        if (!access.isMember) return errorJson('You do not have access to this group.', 403);
+
+        await env.DB.prepare(
+          'UPDATE groups SET archived = 0, archived_at = NULL WHERE id = ?'
+        )
+          .bind(groupId)
+          .run();
+
+        return json({ archived: false });
+      }
+
+      const guestsMatch = path.match(/^\/api\/groups\/([^/]+)\/guests$/);
+      if (guestsMatch && method === 'POST') {
+        const groupId = guestsMatch[1];
+        const access = await getGroupAccess(env.DB, groupId, currentUser.id);
+        if (!access || !access.isMember) {
+          return errorJson('You do not have access to this group.', 403);
+        }
+        if (access.group.status === 'completed') {
+          return errorJson('This group is completed. Only the group creator can reopen it.', 403);
+        }
+        if (access.group.group_type !== 'circle') {
+          return errorJson('Guest members are only supported in Everyday Circle groups.');
+        }
+
+        const body = await readBody<{
+          name?: string;
+          whatsappPhone?: string | null;
+          upiId?: string | null;
+        }>(request);
+        const name = body?.name?.trim() ?? '';
+        if (name.length < 2) {
+          return errorJson('Guest name must be at least 2 characters.');
+        }
+
+        const upiParsed = normalizeUpiId(body?.upiId);
+        if (upiParsed.error) return errorJson(upiParsed.error);
+        const phoneParsed = normalizeWhatsappPhone(body?.whatsappPhone);
+        if (phoneParsed.error) return errorJson(phoneParsed.error);
+
+        const guestId = crypto.randomUUID();
+        const guestEmail = `guest_${guestId.replace(/-/g, '').slice(0, 14)}@guest.xpensesplit.local`;
+        const now = new Date().toISOString();
+
+        await env.DB.batch([
+          env.DB.prepare(
+            `INSERT INTO users (id, name, email, password_hash, upi_id, whatsapp_phone, is_guest, guest_created_by, created_at)
+             VALUES (?, ?, ?, 'GUEST', ?, ?, 1, ?, ?)`
+          ).bind(guestId, name, guestEmail, upiParsed.value, phoneParsed.value, currentUser.id, now),
+          env.DB.prepare(
+            'INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)'
+          ).bind(groupId, guestId, now),
+        ]);
+
+        return json(
+          {
+            member: {
+              id: guestId,
+              name,
+              email: guestEmail,
+              avatarData: null,
+              upiId: upiParsed.value,
+              whatsappPhone: phoneParsed.value,
+              isGuest: true,
+              familyGroup: null,
+            },
+          },
+          201
+        );
+      }
+
+      const memberFamilyMatch = path.match(/^\/api\/groups\/([^/]+)\/members\/([^/]+)\/family$/);
+      if (memberFamilyMatch && method === 'PUT') {
+        const [, groupId, targetUserId] = memberFamilyMatch;
+        const access = await getGroupAccess(env.DB, groupId, currentUser.id);
+        if (!access || !access.isMember) {
+          return errorJson('You do not have access to this group.', 403);
+        }
+        if (access.group.status === 'completed') {
+          return errorJson('This group is completed. Reopen it before editing families.', 403);
+        }
+        if (access.group.group_type !== 'trip' || access.group.trip_mode !== 'family') {
+          return errorJson('Family links are only available in Family Trip mode.');
+        }
+        if (!(await isGroupMember(env.DB, groupId, targetUserId))) {
+          return errorJson('User is not a member of this trip.', 404);
+        }
+
+        const body = await readBody<{ familyGroup?: string | null }>(request);
+        const rawFamily = typeof body?.familyGroup === 'string' ? body.familyGroup.trim() : '';
+        const familyGroup = rawFamily.length > 0 ? rawFamily.slice(0, 40) : null;
+
+        await env.DB.prepare(
+          'UPDATE group_members SET family_group = ? WHERE group_id = ? AND user_id = ?'
+        )
+          .bind(familyGroup, groupId, targetUserId)
+          .run();
+
+        return json({ userId: targetUserId, familyGroup });
       }
 
       const membersMatch = path.match(/^\/api\/groups\/([^/]+)\/members$/);
@@ -1508,14 +1692,25 @@ export default {
           return errorJson(validated.error);
         }
 
+        if (validated.clientMutationId) {
+          const existing = await env.DB.prepare(
+            'SELECT id FROM expenses WHERE group_id = ? AND client_mutation_id = ? LIMIT 1'
+          )
+            .bind(groupId, validated.clientMutationId)
+            .first<{ id: string }>();
+          if (existing) {
+            return json({ expenseId: existing.id, deduplicated: true }, 200);
+          }
+        }
+
         const expenseId = crypto.randomUUID();
         const now = new Date().toISOString();
 
         const statements: D1PreparedStatement[] = [
           env.DB.prepare(
             `INSERT INTO expenses
-             (id, group_id, description, amount_cents, paid_by, split_type, category, created_by, expense_date, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+             (id, group_id, description, amount_cents, paid_by, split_type, category, created_by, expense_date, created_at, client_mutation_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           ).bind(
             expenseId,
             groupId,
@@ -1526,7 +1721,8 @@ export default {
             validated.category,
             currentUser.id,
             validated.expenseDate,
-            now
+            now,
+            validated.clientMutationId ?? null
           ),
           ...validated.splits.map((s) =>
             env.DB.prepare(
@@ -1921,7 +2117,7 @@ export default {
         }
 
         const usersRes = await env.DB.prepare(
-          `SELECT id, name, email, upi_id AS upiId FROM users WHERE id IN (?, ?) AND password_hash != 'DELETED'`
+          `SELECT id, name, email, upi_id AS upiId, COALESCE(is_guest, 0) AS isGuest FROM users WHERE id IN (?, ?) AND password_hash != 'DELETED'`
         )
           .bind(fromUserId, toUserId)
           .all<PublicUser>();
@@ -1969,7 +2165,12 @@ export default {
           .run();
 
         let emailSent = false;
-        if (emailRecipient.email && emailRecipient.email.includes('@')) {
+        const canEmail =
+          !emailRecipient.isGuest &&
+          Boolean(emailRecipient.email) &&
+          emailRecipient.email.includes('@') &&
+          !emailRecipient.email.endsWith('@guest.xpensesplit.local');
+        if (canEmail) {
           const emailRes = await sendResendEmail(env, {
             to: [emailRecipient.email],
             subject,
@@ -2124,6 +2325,7 @@ export default {
        JOIN groups g ON g.id = rb.group_id
        WHERE rb.active = 1
          AND COALESCE(g.status, 'active') != 'completed'
+         AND COALESCE(g.archived, 0) = 0
          AND rb.next_due_date <= ?
          AND (rb.last_notified_date IS NULL OR rb.last_notified_date < rb.next_due_date)`
     )
@@ -2142,7 +2344,7 @@ export default {
 
       const placeholders = userIds.map(() => '?').join(', ');
       const usersRes = await env.DB.prepare(
-        `SELECT id, name, email, upi_id AS upiId FROM users WHERE id IN (${placeholders}) AND password_hash != 'DELETED'`
+        `SELECT id, name, email, upi_id AS upiId, COALESCE(is_guest, 0) AS isGuest FROM users WHERE id IN (${placeholders}) AND password_hash != 'DELETED'`
       )
         .bind(...userIds)
         .all<PublicUser>();
@@ -2150,7 +2352,9 @@ export default {
       const payer = usersRes.results.find((u) => u.id === bill.paid_by);
       const amtStr = (bill.amount_cents / 100).toFixed(2);
       const sym = bill.group_currency === 'INR' ? '₹' : `${bill.group_currency} `;
-      const emails = usersRes.results.map((u) => u.email).filter((e) => e.includes('@'));
+      const emails = usersRes.results
+        .filter((u) => !u.isGuest && u.email.includes('@') && !u.email.endsWith('@guest.xpensesplit.local'))
+        .map((u) => u.email);
       if (emails.length === 0) continue;
 
       const upiLine = payer?.upiId ? `\nPay via UPI (${payer.name}): ${payer.upiId}` : '';
@@ -2175,6 +2379,7 @@ export default {
        FROM groups g
        JOIN expenses e ON e.group_id = g.id
        WHERE COALESCE(g.status, 'active') != 'completed'
+         AND COALESCE(g.archived, 0) = 0
        GROUP BY g.id
        HAVING MAX(e.created_at) <= ?
        LIMIT 15`
@@ -2206,7 +2411,15 @@ export default {
 
         const fromUser = memberById.get(debt.fromUserId);
         const toUser = memberById.get(debt.toUserId);
-        if (!fromUser || !toUser || !fromUser.email.includes('@')) continue;
+        if (
+          !fromUser ||
+          !toUser ||
+          fromUser.isGuest ||
+          !fromUser.email.includes('@') ||
+          fromUser.email.endsWith('@guest.xpensesplit.local')
+        ) {
+          continue;
+        }
 
         const amtText = formatCurrencyText(debt.amountCents, g.currency);
         const message = toUser.upiId

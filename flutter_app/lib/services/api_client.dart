@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/models.dart';
 import 'auth_storage.dart';
+import 'offline_queue_service.dart';
 
 class ApiException implements Exception {
   final String message;
@@ -15,8 +16,11 @@ class ApiException implements Exception {
 
 class ApiClient {
   final AuthStorage storage;
+  final OfflineQueueService offlineCache;
+  bool lastReadWasOfflineCache = false;
 
-  ApiClient(this.storage);
+  ApiClient(this.storage, [OfflineQueueService? cache])
+      : offlineCache = cache ?? OfflineQueueService();
 
   Future<Map<String, String>> _headers({bool authenticated = true}) async {
     final headers = <String, String>{
@@ -210,20 +214,47 @@ class ApiClient {
   }
 
   Future<OverallSummary> fetchSummary() async {
-    final data = await _request('GET', '/api/summary');
-    return OverallSummary.fromJson(data);
+    try {
+      final data = await _request('GET', '/api/summary');
+      lastReadWasOfflineCache = false;
+      await offlineCache.cacheSummaryJson(data);
+      return OverallSummary.fromJson(data);
+    } on ApiException catch (e) {
+      if (e.statusCode == 0) {
+        final cached = await offlineCache.readCachedSummary();
+        if (cached != null) {
+          lastReadWasOfflineCache = true;
+          return cached;
+        }
+      }
+      rethrow;
+    }
   }
 
   Future<List<GroupSummary>> fetchGroups() async {
-    final data = await _request('GET', '/api/groups');
-    final raw = data['groups'] as List<dynamic>? ?? [];
-    return raw.map((e) => GroupSummary.fromJson(e as Map<String, dynamic>)).toList();
+    try {
+      final data = await _request('GET', '/api/groups');
+      lastReadWasOfflineCache = false;
+      await offlineCache.cacheGroupsJson(data);
+      final raw = data['groups'] as List<dynamic>? ?? [];
+      return raw.map((e) => GroupSummary.fromJson(e as Map<String, dynamic>)).toList();
+    } on ApiException catch (e) {
+      if (e.statusCode == 0) {
+        final cached = await offlineCache.readCachedGroups();
+        if (cached != null) {
+          lastReadWasOfflineCache = true;
+          return cached;
+        }
+      }
+      rethrow;
+    }
   }
 
   Future<GroupSummary> createGroup({
     required String name,
     required String currency,
     String groupType = 'trip',
+    String tripMode = 'friends',
     String? avatarData,
   }) async {
     final data = await _request(
@@ -233,6 +264,7 @@ class ApiClient {
         'name': name,
         'currency': currency,
         'groupType': groupType,
+        if (groupType == 'trip') 'tripMode': tripMode,
         if (avatarData != null && avatarData.isNotEmpty) 'avatarData': avatarData,
       },
     );
@@ -263,13 +295,59 @@ class ApiClient {
     await _request('POST', '/api/groups/$groupId/reopen');
   }
 
+  Future<void> archiveGroup(String groupId) async {
+    await _request('POST', '/api/groups/$groupId/archive');
+  }
+
+  Future<void> unarchiveGroup(String groupId) async {
+    await _request('POST', '/api/groups/$groupId/unarchive');
+  }
+
   Future<GroupDetail> fetchGroupDetail(String groupId) async {
-    final data = await _request('GET', '/api/groups/$groupId');
-    return GroupDetail.fromJson(data);
+    try {
+      final data = await _request('GET', '/api/groups/$groupId');
+      lastReadWasOfflineCache = false;
+      await offlineCache.cacheGroupDetailJson(groupId, data);
+      return GroupDetail.fromJson(data);
+    } on ApiException catch (e) {
+      if (e.statusCode == 0) {
+        final cached = await offlineCache.readCachedGroupDetail(groupId);
+        if (cached != null) {
+          lastReadWasOfflineCache = true;
+          return cached;
+        }
+      }
+      rethrow;
+    }
   }
 
   Future<void> addMemberByEmail({required String groupId, required String email}) async {
     await _request('POST', '/api/groups/$groupId/members', body: {'email': email});
+  }
+
+  Future<AppUser> addGuestMember({
+    required String groupId,
+    required String name,
+    String? whatsappPhone,
+    String? upiId,
+  }) async {
+    final data = await _request('POST', '/api/groups/$groupId/guests', body: {
+      'name': name,
+      if (whatsappPhone != null && whatsappPhone.trim().isNotEmpty)
+        'whatsappPhone': whatsappPhone.trim(),
+      if (upiId != null && upiId.trim().isNotEmpty) 'upiId': upiId.trim(),
+    });
+    return AppUser.fromJson(data['member'] as Map<String, dynamic>);
+  }
+
+  Future<void> setMemberFamilyGroup({
+    required String groupId,
+    required String userId,
+    String? familyGroup,
+  }) async {
+    await _request('PUT', '/api/groups/$groupId/members/$userId/family', body: {
+      'familyGroup': familyGroup,
+    });
   }
 
   Future<void> createExpense({
@@ -283,6 +361,7 @@ class ApiClient {
     required List<Map<String, dynamic>> splits,
     Map<String, dynamic>? recurring,
     String? recurringBillId,
+    String? clientMutationId,
   }) async {
     await _request('POST', '/api/groups/$groupId/expenses', body: {
       'description': description,
@@ -294,6 +373,8 @@ class ApiClient {
       'splits': splits,
       if (recurring != null) 'recurring': recurring,
       if (recurringBillId != null) 'recurringBillId': recurringBillId,
+      if (clientMutationId != null && clientMutationId.isNotEmpty)
+        'clientMutationId': clientMutationId,
     });
   }
 

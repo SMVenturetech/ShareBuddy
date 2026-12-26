@@ -72,13 +72,21 @@ jobs:
           migrate_col users avatar_data "ALTER TABLE users ADD COLUMN avatar_data TEXT;"
           migrate_col users upi_id "ALTER TABLE users ADD COLUMN upi_id TEXT;"
           migrate_col users whatsapp_phone "ALTER TABLE users ADD COLUMN whatsapp_phone TEXT;"
+          migrate_col users is_guest "ALTER TABLE users ADD COLUMN is_guest INTEGER NOT NULL DEFAULT 0;"
+          migrate_col users guest_created_by "ALTER TABLE users ADD COLUMN guest_created_by TEXT;"
           migrate_col groups group_type "ALTER TABLE groups ADD COLUMN group_type TEXT NOT NULL DEFAULT 'trip';"
+          migrate_col groups trip_mode "ALTER TABLE groups ADD COLUMN trip_mode TEXT NOT NULL DEFAULT 'individual';"
           migrate_col groups status "ALTER TABLE groups ADD COLUMN status TEXT NOT NULL DEFAULT 'active';"
           migrate_col groups completed_at "ALTER TABLE groups ADD COLUMN completed_at TEXT;"
           migrate_col groups completed_by "ALTER TABLE groups ADD COLUMN completed_by TEXT;"
+          migrate_col groups archived "ALTER TABLE groups ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;"
+          migrate_col groups archived_at "ALTER TABLE groups ADD COLUMN archived_at TEXT;"
           migrate_col groups avatar_data "ALTER TABLE groups ADD COLUMN avatar_data TEXT;"
+          migrate_col group_members family_group "ALTER TABLE group_members ADD COLUMN family_group TEXT;"
+          migrate_col expenses client_mutation_id "ALTER TABLE expenses ADD COLUMN client_mutation_id TEXT;"
           migrate_col settlements method "ALTER TABLE settlements ADD COLUMN method TEXT NOT NULL DEFAULT 'manual';"
           migrate_col settlements receipt_ref "ALTER TABLE settlements ADD COLUMN receipt_ref TEXT;"
+          npx wrangler d1 execute sharebuddy-db --remote --command "CREATE UNIQUE INDEX IF NOT EXISTS idx_expenses_mutation ON expenses(group_id, client_mutation_id) WHERE client_mutation_id IS NOT NULL;"
 
       - name: Sync Worker Secret & Deploy
         working-directory: ./cloudflare_backend

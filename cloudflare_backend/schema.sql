@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS users (
   avatar_data TEXT,
   upi_id TEXT,
   whatsapp_phone TEXT,
+  is_guest INTEGER NOT NULL DEFAULT 0,
+  guest_created_by TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -19,9 +21,12 @@ CREATE TABLE IF NOT EXISTS groups (
   invite_code TEXT NOT NULL UNIQUE,
   created_by TEXT NOT NULL REFERENCES users(id),
   group_type TEXT NOT NULL DEFAULT 'trip',
+  trip_mode TEXT NOT NULL DEFAULT 'individual',
   status TEXT NOT NULL DEFAULT 'active',
   completed_at TEXT,
   completed_by TEXT,
+  archived INTEGER NOT NULL DEFAULT 0,
+  archived_at TEXT,
   avatar_data TEXT,
   created_at TEXT NOT NULL
 );
@@ -29,6 +34,7 @@ CREATE TABLE IF NOT EXISTS groups (
 CREATE TABLE IF NOT EXISTS group_members (
   group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  family_group TEXT,
   joined_at TEXT NOT NULL,
   PRIMARY KEY (group_id, user_id)
 );
@@ -43,6 +49,7 @@ CREATE TABLE IF NOT EXISTS expenses (
   category TEXT NOT NULL DEFAULT 'general',
   created_by TEXT NOT NULL REFERENCES users(id),
   expense_date TEXT NOT NULL,
+  client_mutation_id TEXT,
   created_at TEXT NOT NULL
 );
 

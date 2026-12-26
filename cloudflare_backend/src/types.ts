@@ -34,6 +34,8 @@ export interface UserRow {
   avatar_data?: string | null;
   upi_id?: string | null;
   whatsapp_phone?: string | null;
+  is_guest?: number;
+  guest_created_by?: string | null;
   created_at: string;
 }
 
@@ -44,6 +46,8 @@ export interface PublicUser {
   avatarData?: string | null;
   upiId?: string | null;
   whatsappPhone?: string | null;
+  isGuest?: boolean;
+  familyGroup?: string | null;
 }
 
 export interface GroupRow {
@@ -53,9 +57,12 @@ export interface GroupRow {
   invite_code: string;
   created_by: string;
   group_type?: string;
+  trip_mode?: string;
   status?: string;
   completed_at?: string | null;
   completed_by?: string | null;
+  archived?: number;
+  archived_at?: string | null;
   avatar_data?: string | null;
   created_at: string;
 }
@@ -130,8 +137,10 @@ export interface PaymentReminderRow {
 export interface SimplifiedDebt {
   fromUserId: string;
   fromUserName: string;
+  fromFamilyName?: string | null;
   toUserId: string;
   toUserName: string;
+  toFamilyName?: string | null;
   amountCents: number;
 }
 

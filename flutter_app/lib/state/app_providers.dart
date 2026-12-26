@@ -3,11 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/auth_storage.dart';
+import '../services/offline_queue_service.dart';
 
 final authStorageProvider = Provider<AuthStorage>((ref) => AuthStorage());
+final offlineQueueServiceProvider = Provider<OfflineQueueService>((ref) => OfflineQueueService());
 
 final apiClientProvider = Provider<ApiClient>((ref) {
-  return ApiClient(ref.watch(authStorageProvider));
+  return ApiClient(ref.watch(authStorageProvider), ref.watch(offlineQueueServiceProvider));
 });
 
 class ThemeModeNotifier extends StateNotifier<ThemeMode> {
@@ -181,6 +183,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   Future<void> logout() async {
     await _storage.clearSession();
+    await _api.offlineCache.clearAllCaches();
     state = const AuthState(initializing: false);
   }
 
@@ -189,6 +192,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
     try {
       await _api.deleteAccount();
       await _storage.clearSession();
+      await _api.offlineCache.clearAllCaches();
       state = const AuthState(initializing: false);
     } catch (e) {
       state = state.copyWith(busy: false, error: e.toString());
@@ -220,3 +224,28 @@ final summaryProvider = FutureProvider<OverallSummary?>((ref) async {
 final groupDetailProvider = FutureProvider.family<GroupDetail, String>((ref, groupId) async {
   return ref.watch(apiClientProvider).fetchGroupDetail(groupId);
 });
+
+final offlineQueueProvider = FutureProvider<List<QueuedExpenseMutation>>((ref) async {
+  final user = ref.watch(authProvider).user;
+  if (user == null) return [];
+  return ref.watch(offlineQueueServiceProvider).getQueue();
+});
+
+final pendingExpensesProvider =
+    FutureProvider.family<List<QueuedExpenseMutation>, String>((ref, groupId) async {
+  final all = await ref.watch(offlineQueueProvider.future);
+  return all.where((e) => e.groupId == groupId).toList();
+});
+
+Future<({int synced, int failed})> syncOfflineQueueAndRefresh(WidgetRef ref) async {
+  final queueSvc = ref.read(offlineQueueServiceProvider);
+  final api = ref.read(apiClientProvider);
+  final res = await queueSvc.flushQueue(api);
+  ref.invalidate(offlineQueueProvider);
+  if (res.synced > 0) {
+    ref.invalidate(groupsProvider);
+    ref.invalidate(summaryProvider);
+    ref.invalidate(groupDetailProvider);
+  }
+  return res;
+}

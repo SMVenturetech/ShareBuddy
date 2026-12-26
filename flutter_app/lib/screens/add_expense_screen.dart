@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 import '../models/models.dart';
+import '../services/api_client.dart';
+import '../services/offline_queue_service.dart';
 import '../state/app_providers.dart';
 import '../utils/split_utils.dart';
 import '../utils/ui_helpers.dart';
+import '../utils/voice_expense_parser.dart';
 
 class AddExpenseScreen extends ConsumerStatefulWidget {
   final List<GroupSummary> groups;
@@ -52,6 +56,13 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
   final Map<String, TextEditingController> _exactCtrls = {};
   final Map<String, TextEditingController> _percentCtrls = {};
 
+  final SpeechToText _speech = SpeechToText();
+  bool _speechReady = false;
+  bool _listening = false;
+  String _liveTranscript = '';
+  VoiceExpenseDraft? _voiceDraft;
+  String? _voiceError;
+
   bool get _isEditing => widget.existingExpense != null;
 
   @override
@@ -83,6 +94,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
 
   @override
   void dispose() {
+    _speech.stop();
     _descCtrl.dispose();
     _amountCtrl.dispose();
     _monthlyDayCtrl.dispose();
@@ -190,6 +202,106 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
     return (val * 100).round();
   }
 
+  Future<void> _toggleVoiceListening(GroupDetail detail) async {
+    if (_listening) {
+      await _speech.stop();
+      setState(() => _listening = false);
+      if (_liveTranscript.trim().isNotEmpty) {
+        _buildVoiceDraftFromTranscript(detail, _liveTranscript);
+      }
+      return;
+    }
+
+    setState(() {
+      _voiceError = null;
+      _liveTranscript = '';
+      _voiceDraft = null;
+    });
+
+    try {
+      if (!_speechReady) {
+        _speechReady = await _speech.initialize(
+          onStatus: (status) {
+            if (!mounted) return;
+            if ((status == 'done' || status == 'notListening') && _listening) {
+              setState(() => _listening = false);
+              if (_liveTranscript.trim().isNotEmpty && _voiceDraft == null) {
+                _buildVoiceDraftFromTranscript(detail, _liveTranscript);
+              }
+            }
+          },
+          onError: (err) {
+            if (!mounted) return;
+            setState(() {
+              _listening = false;
+              _voiceError = 'Mic error: ${err.errorMsg}';
+            });
+          },
+        );
+      }
+      if (!_speechReady) {
+        setState(() {
+          _voiceError = 'Microphone / speech recognition permission not available.';
+        });
+        return;
+      }
+
+      setState(() => _listening = true);
+      await _speech.listen(
+        listenFor: const Duration(seconds: 20),
+        pauseFor: const Duration(seconds: 3),
+        onResult: (res) {
+          if (!mounted) return;
+          setState(() {
+            _liveTranscript = res.recognizedWords;
+          });
+          if (res.finalResult && res.recognizedWords.trim().isNotEmpty) {
+            setState(() => _listening = false);
+            _buildVoiceDraftFromTranscript(detail, res.recognizedWords);
+          }
+        },
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _listening = false;
+          _voiceError = 'Could not start mic: $e';
+        });
+      }
+    }
+  }
+
+  void _buildVoiceDraftFromTranscript(GroupDetail detail, String transcript) {
+    final draft = parseVoiceExpense(
+      transcript: transcript,
+      members: detail.members,
+      currentUserId: widget.currentUserId,
+      defaultCategory: _category,
+    );
+    setState(() {
+      _voiceDraft = draft;
+    });
+  }
+
+  void _applyVoiceDraft(GroupDetail detail, VoiceExpenseDraft draft) {
+    setState(() {
+      if (draft.amountCents != null && draft.amountCents! > 0) {
+        _amountCtrl.text = (draft.amountCents! / 100.0).toStringAsFixed(2);
+      }
+      _descCtrl.text = draft.description;
+      _category = draft.category;
+      if (draft.paidByUserId != null &&
+          detail.members.any((m) => m.id == draft.paidByUserId)) {
+        _paidBy = draft.paidByUserId;
+      }
+      _splitType = draft.splitType;
+      _includedUserIds = draft.includedUserIds.toSet();
+      _redistributePercentsEvenly(detail.members);
+      _voiceDraft = null;
+      _error = null;
+    });
+  }
+
   Future<void> _submit(GroupDetail detail) async {
     final description = _descCtrl.text.trim();
     final totalCents = _parseCents(_amountCtrl.text);
@@ -284,18 +396,61 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                 'frequency': _recurringFreq,
                 'scheduleRule': _currentScheduleRule(),
               };
-        await api.createExpense(
-          groupId: detail.group.id,
-          description: description,
-          amountCents: totalCents,
-          paidBy: _paidBy ?? widget.currentUserId,
-          splitType: _splitType,
-          category: _category,
-          expenseDate: DateTime.now().toIso8601String().substring(0, 10),
-          splits: splitsPayload,
-          recurring: widget.prefillRecurringBill != null ? null : recurringPayload,
-          recurringBillId: widget.prefillRecurringBill?.id,
-        );
+        final groupPrefix =
+            detail.group.id.length >= 6 ? detail.group.id.substring(0, 6) : detail.group.id;
+        final clientMutationId =
+            'exp_${DateTime.now().microsecondsSinceEpoch}_$groupPrefix';
+        try {
+          await api.createExpense(
+            groupId: detail.group.id,
+            description: description,
+            amountCents: totalCents,
+            paidBy: _paidBy ?? widget.currentUserId,
+            splitType: _splitType,
+            category: _category,
+            expenseDate: DateTime.now().toIso8601String().substring(0, 10),
+            splits: splitsPayload,
+            recurring: widget.prefillRecurringBill != null ? null : recurringPayload,
+            recurringBillId: widget.prefillRecurringBill?.id,
+            clientMutationId: clientMutationId,
+          );
+        } on ApiException catch (e) {
+          if (e.statusCode == 0 && widget.prefillRecurringBill == null) {
+            final payerMember = detail.members
+                .where((m) => m.id == (_paidBy ?? widget.currentUserId))
+                .firstOrNull;
+            await ref.read(offlineQueueServiceProvider).enqueueExpense(
+                  QueuedExpenseMutation(
+                    localId: clientMutationId,
+                    clientMutationId: clientMutationId,
+                    groupId: detail.group.id,
+                    groupName: detail.group.name,
+                    description: description,
+                    amountCents: totalCents,
+                    paidBy: _paidBy ?? widget.currentUserId,
+                    paidByName: payerMember?.name ?? 'Member',
+                    splitType: _splitType,
+                    category: _category,
+                    expenseDate: DateTime.now().toIso8601String().substring(0, 10),
+                    splits: splitsPayload,
+                    recurring: recurringPayload,
+                    createdAt: DateTime.now().toIso8601String(),
+                  ),
+                );
+            ref.invalidate(offlineQueueProvider);
+            ref.invalidate(pendingExpensesProvider(detail.group.id));
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Offline — saved to Trip Queue & will auto-sync!'),
+                ),
+              );
+              Navigator.of(context).pop(true);
+            }
+            return;
+          }
+          rethrow;
+        }
       }
 
       ref.invalidate(groupDetailProvider(detail.group.id));
@@ -437,6 +592,185 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                               ),
                             ),
                           ),
+                        ],
+                        if (!_isEditing && widget.prefillRecurringBill == null) ...[
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 14),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: _listening ? accentBg : colors.cardAlt,
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
+                                color: _listening ? accentBorder : colors.border,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    InkWell(
+                                      onTap: _saving ? null : () => _toggleVoiceListening(activeDetail),
+                                      borderRadius: BorderRadius.circular(12),
+                                      child: Container(
+                                        width: 40,
+                                        height: 40,
+                                        decoration: BoxDecoration(
+                                          color: _listening ? Colors.red : accentColor,
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                        child: Icon(
+                                          _listening ? Icons.stop_rounded : Icons.mic_rounded,
+                                          color: Colors.white,
+                                          size: 20,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: GestureDetector(
+                                        onTap: _saving
+                                            ? null
+                                            : () => _toggleVoiceListening(activeDetail),
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              _listening
+                                                  ? 'Listening... Tap mic to finish'
+                                                  : 'Speak Expense (Voice Quick-Add)',
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w700,
+                                                color: colors.textPrimary,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              _liveTranscript.isNotEmpty
+                                                  ? '"$_liveTranscript"'
+                                                  : 'Say e.g. "100 rs paid for tea split even"',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                color: _liveTranscript.isNotEmpty
+                                                    ? accentText
+                                                    : colors.textMuted,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (_voiceError != null) ...[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    _voiceError!,
+                                    style: TextStyle(fontSize: 11, color: colors.dangerText),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          if (_voiceDraft != null) ...[
+                            Builder(builder: (_) {
+                              final draft = _voiceDraft!;
+                              final payerName = activeDetail.members
+                                      .where((m) => m.id == draft.paidByUserId)
+                                      .firstOrNull
+                                      ?.shortName ??
+                                  'Member';
+                              return Container(
+                                margin: const EdgeInsets.only(bottom: 14),
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: accentBg,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(color: accentBorder),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          'VOICE DRAFT — PLEASE CONFIRM',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: 0.6,
+                                            color: accentText,
+                                          ),
+                                        ),
+                                        IconButton(
+                                          onPressed: () => setState(() => _voiceDraft = null),
+                                          icon: Icon(Icons.close_rounded, size: 16, color: accentText),
+                                          visualDensity: VisualDensity.compact,
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      '${draft.isValidAmount ? formatCents(draft.amountCents!, currency: currency) : 'Amount missing'} • ${draft.description}',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w800,
+                                        color: colors.textPrimary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      'Category: ${draft.category} • Paid by $payerName • ${draft.splitType} split (${draft.includedUserIds.length} members)',
+                                      style: TextStyle(fontSize: 12, color: colors.textSecondary),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: OutlinedButton(
+                                            onPressed: () => _applyVoiceDraft(activeDetail, draft),
+                                            style: OutlinedButton.styleFrom(
+                                              foregroundColor: accentText,
+                                              side: BorderSide(color: accentBorder),
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius: BorderRadius.circular(12),
+                                              ),
+                                            ),
+                                            child: const Text('Edit Details',
+                                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: FilledButton(
+                                            onPressed: (!draft.isValidAmount || _saving)
+                                                ? null
+                                                : () async {
+                                                    _applyVoiceDraft(activeDetail, draft);
+                                                    await _submit(activeDetail);
+                                                  },
+                                            style: FilledButton.styleFrom(
+                                              backgroundColor: accentColor,
+                                              foregroundColor: Colors.white,
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius: BorderRadius.circular(12),
+                                              ),
+                                            ),
+                                            child: const Text('Confirm & Save',
+                                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
                         ],
                         // Large Bold Currency Input
                         Container(
@@ -771,6 +1105,56 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                           ],
                         ),
                         const SizedBox(height: 8),
+                        if (activeDetail.group.isFamilyTrip)
+                          Builder(builder: (_) {
+                            final families = activeDetail.members
+                                .map((m) => m.familyGroup?.trim() ?? '')
+                                .where((f) => f.isNotEmpty)
+                                .toSet()
+                                .toList()
+                              ..sort();
+                            if (families.isEmpty) return const SizedBox.shrink();
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final fam in families)
+                                    Builder(builder: (_) {
+                                      final famMemberIds = activeDetail.members
+                                          .where((m) => m.familyGroup?.trim() == fam)
+                                          .map((m) => m.id)
+                                          .toList();
+                                      final allIn = famMemberIds.isNotEmpty &&
+                                          famMemberIds.every((id) => _includedUserIds.contains(id));
+                                      return FilterChip(
+                                        selected: allIn,
+                                        selectedColor: accentBg,
+                                        label: Text(
+                                          '$fam (${famMemberIds.length})',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: allIn ? accentText : colors.textSecondary,
+                                          ),
+                                        ),
+                                        onSelected: (_) {
+                                          setState(() {
+                                            if (allIn) {
+                                              _includedUserIds.removeAll(famMemberIds);
+                                            } else {
+                                              _includedUserIds.addAll(famMemberIds);
+                                            }
+                                            _redistributePercentsEvenly(activeDetail.members);
+                                          });
+                                        },
+                                      );
+                                    }),
+                                ],
+                              ),
+                            );
+                          }),
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
