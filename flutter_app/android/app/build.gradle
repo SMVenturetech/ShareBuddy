@@ -33,6 +33,7 @@ if (keystorePropertiesFile.exists()) {
 android {
     namespace "com.smventure.xpense_split"
     compileSdk 35
+    ndkVersion "26.1.10909125"
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
