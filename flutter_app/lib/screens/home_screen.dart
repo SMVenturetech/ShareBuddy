@@ -787,7 +787,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         children: [
           _buildDashboardTab(user, groupsAsync, summaryAsync),
           _buildFriendsTab(groups, summary, user),
-          _buildActivityTab(summaryAsync),
+          _buildActivityTab(summaryAsync, groups),
           _buildAccountTab(user, summary),
         ],
       ),
@@ -2345,7 +2345,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               ],
             ),
             const SizedBox(height: 6),
-            _buildActivityListCard((summary?.recentActivity ?? []).take(5).toList()),
+            Builder(builder: (_) {
+              final archivedIds = archivedGroups.map((g) => g.id).toSet();
+              final visibleRecent = (summary?.recentActivity ?? [])
+                  .where((a) => !archivedIds.contains(a.groupId))
+                  .take(5)
+                  .toList();
+              return _buildActivityListCard(visibleRecent);
+            }),
           ],
         ),
       ),
@@ -2724,7 +2731,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   }
 
   // ---- TAB 2: ACTIVITY (GROUPED) ----
-  Widget _buildActivityTab(AsyncValue<OverallSummary?> summaryAsync) {
+  Widget _buildActivityTab(
+    AsyncValue<OverallSummary?> summaryAsync,
+    List<GroupSummary> groups,
+  ) {
+    final archivedIds = groups.where((g) => g.isArchived).map((g) => g.id).toSet();
     final colors = AppColors.of(context);
     return SafeArea(
       bottom: false,
@@ -2773,7 +2784,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               loading: () => const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator())),
               error: (err, _) => Center(child: Text(err.toString())),
               data: (summary) {
-                final raw = summary?.recentActivity ?? [];
+                final raw = (summary?.recentActivity ?? [])
+                    .where((item) => !archivedIds.contains(item.groupId))
+                    .toList();
                 final filtered = raw.where((item) {
                   if (_activityFilter == 'lent') return item.impactType == 'lent';
                   if (_activityFilter == 'borrowed') return item.impactType == 'borrowed';

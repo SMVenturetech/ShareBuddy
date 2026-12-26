@@ -686,7 +686,10 @@
             <div>
               <strong style="font-size:16px; display:block; margin-bottom:10px;">Recent Activity</strong>
               <div class="list-card">
-                ${s.recentActivity.length === 0 ? `<div style="padding:20px; text-align:center; font-size:12px; color:var(--text-muted);">No expenses yet.</div>` : s.recentActivity.slice(0, 8).map(a => `
+                ${(() => {
+                  const archIds = new Set(archivedGroups.map(g => g.id));
+                  const rec = (s.recentActivity || []).filter(a => !archIds.has(a.groupId));
+                  return rec.length === 0 ? `<div style="padding:20px; text-align:center; font-size:12px; color:var(--text-muted);">No expenses yet.</div>` : rec.slice(0, 8).map(a => `
                   <div class="list-row" onclick="openGroup('${esc(a.groupId)}')">
                     <div>
                       <div style="font-size:14px; font-weight:600;">${esc(a.title)}</div>
@@ -694,7 +697,8 @@
                     </div>
                     <strong style="font-size:13px;">${fmtCents(a.amountCents, a.currency)}</strong>
                   </div>
-                `).join('')}
+                `).join('');
+                })()}
               </div>
             </div>
           </div>
@@ -726,7 +730,9 @@
       }
 
       if (state.tab === 'activity') {
+        const archIds = new Set(state.groups.filter(g => Boolean(g.archived)).map(g => g.id));
         const filtered = (s.recentActivity || []).filter(a => {
+          if (archIds.has(a.groupId)) return false;
           if (state.activityFilter === 'lent') return a.direction === 'lent' || (a.subtitle || '').toLowerCase().includes('paid');
           if (state.activityFilter === 'borrowed') return a.direction === 'borrowed' || (a.subtitle || '').toLowerCase().includes('owe');
           return true;

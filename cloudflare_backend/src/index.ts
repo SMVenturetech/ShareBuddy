@@ -1209,63 +1209,65 @@ export default {
             }
           }
 
-          for (const e of details.expenses.slice(0, 50)) {
-            const myShare = e.splits
-              .filter((s) => s.userId === currentUser.id)
-              .reduce((acc, s) => acc + s.shareCents, 0);
-            let impactType: 'lent' | 'borrowed' | 'not_involved' = 'not_involved';
-            let impactCents = 0;
-            if (e.paidBy === currentUser.id) {
-              const lent = e.splits
-                .filter((s) => s.userId !== currentUser.id)
+          if (g.archived !== 1) {
+            for (const e of details.expenses.slice(0, 50)) {
+              const myShare = e.splits
+                .filter((s) => s.userId === currentUser.id)
                 .reduce((acc, s) => acc + s.shareCents, 0);
-              if (lent > 0) {
-                impactType = 'lent';
-                impactCents = lent;
+              let impactType: 'lent' | 'borrowed' | 'not_involved' = 'not_involved';
+              let impactCents = 0;
+              if (e.paidBy === currentUser.id) {
+                const lent = e.splits
+                  .filter((s) => s.userId !== currentUser.id)
+                  .reduce((acc, s) => acc + s.shareCents, 0);
+                if (lent > 0) {
+                  impactType = 'lent';
+                  impactCents = lent;
+                }
+              } else if (myShare > 0) {
+                impactType = 'borrowed';
+                impactCents = myShare;
               }
-            } else if (myShare > 0) {
-              impactType = 'borrowed';
-              impactCents = myShare;
+
+              recentActivity.push({
+                id: e.id,
+                type: 'expense',
+                groupId: g.id,
+                groupName: g.name,
+                currency: g.currency,
+                category: e.category,
+                title: e.description,
+                subtitle: `${e.paidByName} paid`,
+                amountCents: e.amountCents,
+                impactType,
+                impactCents,
+                createdAt: e.createdAt,
+              });
             }
 
-            recentActivity.push({
-              id: e.id,
-              type: 'expense',
-              groupId: g.id,
-              groupName: g.name,
-              currency: g.currency,
-              category: e.category,
-              title: e.description,
-              subtitle: `${e.paidByName} paid`,
-              amountCents: e.amountCents,
-              impactType,
-              impactCents,
-              createdAt: e.createdAt,
-            });
-          }
+            for (const s of details.settlements.slice(0, 25)) {
+              const impactType: 'settled_paid' | 'settled_received' | 'not_involved' =
+                s.fromUserId === currentUser.id
+                  ? 'settled_paid'
+                  : s.toUserId === currentUser.id
+                  ? 'settled_received'
+                  : 'not_involved';
 
-          for (const s of details.settlements.slice(0, 25)) {
-            const impactType: 'settled_paid' | 'settled_received' | 'not_involved' =
-              s.fromUserId === currentUser.id
-                ? 'settled_paid'
-                : s.toUserId === currentUser.id
-                ? 'settled_received'
-                : 'not_involved';
-
-            recentActivity.push({
-              id: s.id,
-              type: 'settlement',
-              groupId: g.id,
-              groupName: g.name,
-              currency: g.currency,
-              category: 'settlement',
-              title: `${s.fromUserName} paid ${s.toUserName}`,
-              subtitle: s.note || 'Settlement',
-              amountCents: s.amountCents,
-              impactType,
-              impactCents: s.amountCents,
-              createdAt: s.createdAt,
-            });
+              recentActivity.push({
+                id: s.id,
+                type: 'settlement',
+                groupId: g.id,
+                groupName: g.name,
+                currency: g.currency,
+                category: 'settlement',
+                title: `${s.fromUserName} paid ${s.toUserName}`,
+                subtitle: s.note || 'Settlement',
+                amountCents: s.amountCents,
+                impactType,
+                impactCents: s.amountCents,
+                createdAt: s.createdAt,
+              });
+            }
           }
         }
 
