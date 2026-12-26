@@ -11,6 +11,14 @@ subprojects {
 }
 subprojects {
     project.evaluationDependsOn(":app")
+    if (project.name != "app" && !project.hasProperty("flutter")) {
+        project.ext.flutter = [
+            compileSdkVersion: 35,
+            minSdkVersion: 21,
+            targetSdkVersion: 35,
+            ndkVersion: "25.1.8937393"
+        ]
+    }
 }
 
 tasks.register("clean", Delete) {

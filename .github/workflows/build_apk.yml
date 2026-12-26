@@ -27,7 +27,7 @@ jobs:
       - name: Set up Flutter SDK
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.x'
+          flutter-version: '3.27.x'
           channel: 'stable'
           cache: true
 
@@ -36,11 +36,13 @@ jobs:
         run: |
           cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml.bak || true
           cp android/app/build.gradle /tmp/build.gradle.bak || true
+          cp android/build.gradle /tmp/root_build.gradle.bak || true
           cp android/app/src/main/kotlin/com/smventure/xpense_split/MainActivity.kt /tmp/MainActivity.kt.bak || true
           cp test/widget_test.dart /tmp/widget_test.dart.bak || true
           flutter create . --platforms=android --org com.smventure --project-name xpense_split
           cp /tmp/AndroidManifest.xml.bak android/app/src/main/AndroidManifest.xml || true
           cp /tmp/build.gradle.bak android/app/build.gradle || true
+          cp /tmp/root_build.gradle.bak android/build.gradle || true
           mkdir -p android/app/src/main/kotlin/com/smventure/xpense_split
           cp /tmp/MainActivity.kt.bak android/app/src/main/kotlin/com/smventure/xpense_split/MainActivity.kt || true
           cp /tmp/widget_test.dart.bak test/widget_test.dart || true

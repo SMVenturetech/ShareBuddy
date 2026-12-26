@@ -234,6 +234,10 @@
     const TOKEN_KEY = 'xpensesplit_web_token';
     const USER_KEY = 'xpensesplit_web_user';
     const THEME_KEY = 'xpensesplit_web_theme';
+    const QUEUE_KEY = 'xpensesplit_web_offline_queue_v1';
+    const CACHE_GROUPS_KEY = 'xpensesplit_web_cache_groups_v1';
+    const CACHE_SUMMARY_KEY = 'xpensesplit_web_cache_summary_v1';
+    const CACHE_GROUP_PREFIX = 'xpensesplit_web_cache_group_';
     const WORKER_URL = 'https://sharebuddy-api.sanumpzha.workers.dev';
 
     const CURRENCY_SYMBOLS = { INR: '₹', USD: '$', EUR: '€', GBP: '£', AED: 'AED ' };
@@ -294,6 +298,8 @@
       token: localStorage.getItem(TOKEN_KEY) || '',
       user: (() => { try { return JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch { return null; } })(),
       theme: localStorage.getItem(THEME_KEY) || 'system',
+      simulateOffline: false,
+      offlineQueue: (() => { try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch { return []; } })(),
       authMode: 'login',
       authError: '',
       authInfo: '',
@@ -309,9 +315,96 @@
       activeGroupId: null,
       groupDetail: null,
       groupTab: 'expenses',
+      memberAddMode: 'user',
       modal: null,
       toast: null
     };
+
+    function saveQueue(q) {
+      state.offlineQueue = q;
+      localStorage.setItem(QUEUE_KEY, JSON.stringify(q));
+    }
+
+    function formatWaDigits(phone) {
+      const digits = String(phone || '').replace(/\D/g, '');
+      if (digits.length === 10) return '91' + digits;
+      if (digits.length >= 11 && digits.length <= 15) return digits;
+      return null;
+    }
+
+    function openWaText(text, phone) {
+      const d = formatWaDigits(phone);
+      const url = d ? `https://wa.me/${d}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
+      window.open(url, '_blank');
+    }
+
+    function parseVoiceExpenseWeb(transcript, members, currentUserId, defaultCategory) {
+      const raw = String(transcript || '').trim();
+      const lower = raw.toLowerCase();
+      let amountCents = null;
+      const reAmt = /(?:rs\.?|inr|₹)?\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d{1,2})?)\s*(?:rs\.?|rupees?|bucks?|inr)?/gi;
+      let match;
+      while ((match = reAmt.exec(raw)) !== null) {
+        const endIdx = match.index + match[0].length;
+        if (raw[endIdx] === '%') continue;
+        const num = parseFloat((match[1] || '').replace(/,/g, ''));
+        if (num > 0) {
+          const full = match[0].toLowerCase();
+          if (full.includes('rs') || full.includes('rupee') || full.includes('buck') || full.includes('₹') || amountCents === null) {
+            amountCents = Math.round(num * 100);
+            if (full.includes('rs') || full.includes('rupee') || full.includes('₹')) break;
+          }
+        }
+      }
+      let splitType = 'equal';
+      if (/\b(percent|percentage|%)\b/i.test(lower)) splitType = 'percentage';
+      else if (/\b(exact|custom|unequal)\b/i.test(lower)) splitType = 'exact';
+
+      const kwMap = {
+        Food: ['tea', 'chai', 'coffee', 'lunch', 'dinner', 'breakfast', 'snack', 'snacks', 'biryani', 'food', 'meal', 'pizza', 'burger'],
+        Fuel: ['fuel', 'petrol', 'diesel'],
+        Travel: ['uber', 'ola', 'auto', 'cab', 'taxi', 'bus', 'train', 'hotel', 'stay', 'room', 'resort', 'flight'],
+        OTT: ['netflix', 'prime', 'hotstar', 'spotify', 'youtube', 'ott', 'subscription'],
+        WiFi: ['wifi', 'internet', 'broadband'],
+        Groceries: ['grocery', 'groceries', 'market', 'water'],
+        Toll: ['toll', 'parking']
+      };
+      let category = defaultCategory || 'Food';
+      for (const [cat, kws] of Object.entries(kwMap)) {
+        if (kws.some(k => new RegExp(`\\b${k}\\b`, 'i').test(lower))) { category = cat; break; }
+      }
+
+      let paidBy = currentUserId;
+      for (const m of members) {
+        const first = (m.name || '').trim().split(/\s+/)[0].toLowerCase();
+        if (first.length < 2) continue;
+        if (new RegExp(`\\b(?:paid\\s+by|by)\\s+${first}\\b`, 'i').test(lower) || new RegExp(`\\b${first}\\s+paid\\b`, 'i').test(lower)) {
+          paidBy = m.id; break;
+        }
+      }
+
+      let included = members.map(m => m.id);
+      const excM = lower.match(/\b(?:except|without|exclude|excluding)\s+(.+)$/i);
+      if (excM) {
+        const chunk = excM[1];
+        const rem = members.filter(m => {
+          const first = (m.name || '').trim().split(/\s+/)[0].toLowerCase();
+          return !(first.length >= 2 && new RegExp(`\\b${first}\\b`, 'i').test(chunk));
+        }).map(m => m.id);
+        if (rem.length > 0) included = rem;
+      }
+
+      let desc = raw
+        .replace(/(?:rs\.?|inr|₹)\s*\d+(?:,\d{3})*(?:\.\d{1,2})?/gi, ' ')
+        .replace(/\b\d+(?:,\d{3})*(?:\.\d{1,2})?\s*(?:rs\.?|rupees?|bucks?|inr)\b/gi, ' ')
+        .replace(/\b(paid by|split|equally|equal|even|evenly|between|among|percentage|percent|exact|i paid|paid|for|spent|on)\b/gi, ' ')
+        .replace(/^\s*\d+(?:\.\d{1,2})?\s*/, ' ')
+        .replace(/\s+/g, ' ').trim();
+      if (!desc) desc = category;
+      else desc = desc.charAt(0).toUpperCase() + desc.slice(1, 60);
+
+      return { amountCents, description: desc, category, paidBy, splitType, included, raw };
+    }
 
     function applyTheme() {
       const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -340,23 +433,81 @@
     }
 
     async function api(path, opts = {}) {
+      if (state.simulateOffline) {
+        const err = new Error('Simulated offline mode');
+        err.isNetwork = true;
+        throw err;
+      }
       const headers = { 'Content-Type': 'application/json' };
       if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
-      const res = await fetch(WORKER_URL + path, { ...opts, headers });
+      let res;
+      try {
+        res = await fetch(WORKER_URL + path, { ...opts, headers });
+      } catch (netErr) {
+        const err = new Error('Network unavailable (offline)');
+        err.isNetwork = true;
+        throw err;
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || ('Request failed (' + res.status + ')'));
       return data;
     }
 
+    window.flushOfflineQueue = async (silent = false) => {
+      if (!state.token || state.offlineQueue.length === 0) return;
+      if (state.simulateOffline) {
+        if (!silent) showToast('Switch back to Online mode to sync queued expenses.');
+        return;
+      }
+      const rem = [];
+      let synced = 0;
+      for (const item of state.offlineQueue) {
+        try {
+          await api('/api/groups/' + item.groupId + '/expenses', {
+            method: 'POST',
+            body: JSON.stringify(item.payload)
+          });
+          synced++;
+        } catch (e) {
+          rem.push(item);
+        }
+      }
+      saveQueue(rem);
+      if (synced > 0) {
+        await loadDashboard(false);
+        if (state.activeGroupId) await openGroup(state.activeGroupId);
+        if (!silent) showToast(`Synced ${synced} offline expense(s)!`);
+      } else if (!silent) {
+        showToast('Still offline — queue kept safely.');
+      }
+      render();
+    };
+
+    window.addEventListener('online', () => { flushOfflineQueue(true); });
+
     async function loadDashboard(showSyncToast = false) {
       if (!state.token) return;
+      await flushOfflineQueue(true);
       try {
         const [gRes, sRes] = await Promise.all([api('/api/groups'), api('/api/summary')]);
         state.groups = gRes.groups || [];
         state.summary = sRes;
+        localStorage.setItem(CACHE_GROUPS_KEY, JSON.stringify(state.groups));
+        localStorage.setItem(CACHE_SUMMARY_KEY, JSON.stringify(state.summary));
         render();
         if (showSyncToast) showToast('All balances are synced with cloud.');
       } catch (e) {
+        if (e.isNetwork) {
+          try {
+            const cg = JSON.parse(localStorage.getItem(CACHE_GROUPS_KEY) || 'null');
+            const cs = JSON.parse(localStorage.getItem(CACHE_SUMMARY_KEY) || 'null');
+            if (cg) state.groups = cg;
+            if (cs) state.summary = cs;
+            render();
+            if (showSyncToast) showToast('Offline mode — showing saved cache.');
+            return;
+          } catch {}
+        }
         showToast(e.message);
       }
     }
@@ -368,8 +519,15 @@
       render();
       try {
         state.groupDetail = await api('/api/groups/' + id);
+        localStorage.setItem(CACHE_GROUP_PREFIX + id, JSON.stringify(state.groupDetail));
         render();
       } catch (e) {
+        if (e.isNetwork) {
+          try {
+            const cached = JSON.parse(localStorage.getItem(CACHE_GROUP_PREFIX + id) || 'null');
+            if (cached) { state.groupDetail = cached; render(); return; }
+          } catch {}
+        }
         showToast(e.message);
       }
     }
@@ -424,8 +582,9 @@
 
       if (state.tab === 'home') {
         const pos = s.netCents >= 0;
-        const activeGroups = state.groups.filter(g => g.status !== 'completed');
-        const completedGroups = state.groups.filter(g => g.status === 'completed');
+        const activeGroups = state.groups.filter(g => g.status !== 'completed' && !g.archived);
+        const completedGroups = state.groups.filter(g => g.status === 'completed' && !g.archived);
+        const archivedGroups = state.groups.filter(g => Boolean(g.archived));
         return `
           <div class="pad-page stack-6">
             <div class="row-between">
@@ -437,10 +596,17 @@
                 </div>
               </div>
               <div style="display:flex; gap:6px; align-items:center;">
+                <button class="chip-sm" style="background:${state.simulateOffline ? 'var(--amber-50)' : 'var(--bg-card)'}; color:${state.simulateOffline ? 'var(--amber-700)' : 'var(--text-primary)'}; border:1px solid ${state.simulateOffline ? 'var(--amber-200)' : 'var(--border-card)'};" onclick="state.simulateOffline=!state.simulateOffline; if(!state.simulateOffline){flushOfflineQueue(false);} render();">${state.simulateOffline ? '✈️ Offline' : '📶 Online'}</button>
                 <button class="chip-sm" style="background:var(--bg-card); border:1px solid var(--border-card); font-size:14px; padding:5px 9px;" title="${document.body.classList.contains('dark') ? 'Switch to Light mode' : 'Switch to Dark mode'}" onclick="setTheme(document.body.classList.contains('dark') ? 'light' : 'dark')">${document.body.classList.contains('dark') ? '☀️' : '🌙'}</button>
                 <button class="chip-sm" style="background:var(--bg-card); border:1px solid var(--border-card);" onclick="loadDashboard(true)">↻ Sync</button>
               </div>
             </div>
+            ${state.offlineQueue.length > 0 ? `
+              <div class="row-between" style="background:var(--amber-50); border:1px solid var(--amber-200); border-radius:16px; padding:10px 14px;">
+                <span style="font-size:12px; font-weight:700; color:var(--amber-700);">⏳ ${state.offlineQueue.length} offline expense(s) queued</span>
+                <button class="chip-sm" style="background:var(--amber-600); color:white;" onclick="flushOfflineQueue(false)">Sync Now</button>
+              </div>
+            ` : ''}
 
             <div class="card">
               <div style="font-size:11px; font-weight:700; letter-spacing:0.08em; color:var(--text-muted);">TOTAL NET BALANCE</div>
@@ -476,6 +642,7 @@
                 <div class="h-scroll">
                   ${activeGroups.map(g => `
                     <button class="group-card" onclick="openGroup('${esc(g.id)}')">
+                      ${g.groupType === 'circle' ? `<span style="font-size:9px; font-weight:800; color:#7c3aed; background:rgba(124,58,237,0.12); padding:2px 6px; border-radius:999px; width:max-content;">Circle</span>` : (g.tripMode === 'family' ? `<span style="font-size:9px; font-weight:800; color:var(--emerald-700); background:var(--emerald-50); padding:2px 6px; border-radius:999px; width:max-content;">Family Trip</span>` : '')}
                       <div style="font-size:14px; font-weight:700;">${esc(g.name)}</div>
                       <div style="font-size:11px; color:var(--text-muted);">${g.memberCount} members • Code: ${esc(g.inviteCode)}</div>
                       <div class="${g.myNetCents > 0 ? 'pos' : (g.myNetCents < 0 ? 'neg' : 'muted')}" style="font-size:13px; font-weight:700;">
@@ -487,23 +654,32 @@
               `}
             </div>
 
-            ${completedGroups.length > 0 ? `
+            ${(completedGroups.length > 0 || archivedGroups.length > 0) ? `
               <div>
                 <div class="row-between" style="margin-bottom:10px;">
                   <strong style="font-size:15px;">Completed Trips (${completedGroups.length})</strong>
-                  <span style="font-size:11px; font-weight:700; color:var(--text-muted);">Read-only archive</span>
+                  ${archivedGroups.length > 0 ? `<button class="chip-sm" onclick="state.modal={type:'archivedTrips'}; render();">📦 Archived (${archivedGroups.length})</button>` : `<span style="font-size:11px; font-weight:700; color:var(--text-muted);">Read-only history</span>`}
                 </div>
-                <div class="list-card">
-                  ${completedGroups.map(g => `
-                    <div class="list-row" onclick="openGroup('${esc(g.id)}')">
-                      <div>
-                        <div style="font-size:14px; font-weight:700;">✓ ${esc(g.name)}</div>
-                        <div style="font-size:11px; color:var(--text-muted);">${g.memberCount} members • Total ${fmtCents(g.totalGroupSpendCents || 0, g.currency)}</div>
+                ${completedGroups.length === 0 ? `
+                  <div class="card" style="cursor:pointer; font-size:12px; color:var(--text-secondary);" onclick="state.modal={type:'archivedTrips'}; render();">
+                    All completed trips are archived (${archivedGroups.length}). Tap to view or restore.
+                  </div>
+                ` : `
+                  <div class="list-card">
+                    ${completedGroups.map(g => `
+                      <div class="list-row" onclick="openGroup('${esc(g.id)}')">
+                        <div>
+                          <div style="font-size:14px; font-weight:700;">✓ ${esc(g.name)}</div>
+                          <div style="font-size:11px; color:var(--text-muted);">${g.memberCount} members • Total ${fmtCents(g.totalGroupSpendCents || 0, g.currency)}</div>
+                        </div>
+                        <div style="display:flex; gap:6px; align-items:center;" onclick="event.stopPropagation()">
+                          <span class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);">Completed</span>
+                          <button class="chip-sm" title="Archive Trip" onclick="archiveGroupById('${esc(g.id)}')">📦</button>
+                        </div>
                       </div>
-                      <span class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);">Completed</span>
-                    </div>
-                  `).join('')}
-                </div>
+                    `).join('')}
+                  </div>
+                `}
               </div>
             ` : ''}
 
@@ -674,6 +850,7 @@
             </div>
           </div>
 
+          <button class="btn-outline" onclick="state.modal={type:'archivedTrips'}; render();">📦 Archived Trips (${state.groups.filter(g => g.archived).length})</button>
           <button class="btn-outline" onclick="logout()">Log Out</button>
           <button class="btn-outline" style="color:var(--rose-700);" onclick="deleteAccountPrompt()">Delete Account</button>
         </div>
@@ -685,18 +862,21 @@
       if (!d) return `<div class="pad-page">Loading group...</div>`;
       const cur = d.group.currency;
       const isCompleted = d.group.status === 'completed';
+      const isArchived = Boolean(d.group.archived);
       const isCircle = d.group.groupType === 'circle';
+      const isFamilyTrip = !isCircle && d.group.tripMode === 'family';
       const isCreator = state.user && d.group.createdBy === state.user.id;
       const memberIds = new Set((d.members || []).map(m => m.id));
       const pastFriendsMap = new Map();
       for (const g of state.groups) {
         for (const m of (g.members || [])) {
-          if (m.id !== (state.user && state.user.id) && !memberIds.has(m.id) && !pastFriendsMap.has(m.id)) {
+          if (m.id !== (state.user && state.user.id) && !m.isGuest && !memberIds.has(m.id) && !pastFriendsMap.has(m.id)) {
             pastFriendsMap.set(m.id, m);
           }
         }
       }
       const quickFriends = Array.from(pastFriendsMap.values());
+      const groupPending = state.offlineQueue.filter(q => q.groupId === d.group.id);
 
       return `
         <div>
@@ -718,11 +898,16 @@
           <div class="pad-page stack-4">
             ${isCompleted ? `
               <div style="background:var(--amber-50); border:1px solid var(--amber-200); border-radius:18px; padding:12px 14px;">
-                <div style="font-size:12px; font-weight:800; color:var(--amber-700);">Historic Archive (Read-Only)</div>
+                <div style="font-size:12px; font-weight:800; color:var(--amber-700);">${isArchived ? 'Archived Trip (Read-Only)' : 'Completed Trip (Read-Only)'}</div>
                 <div style="font-size:12px; color:var(--amber-700); margin-top:4px;">
                   Marked completed${d.group.completedByName ? ' by ' + esc(d.group.completedByName) : ''}. No edits, expenses, or settlements allowed. Only ${esc(d.group.createdByName || 'the creator')} can reopen this group.
                 </div>
-                ${isCreator ? `<button class="chip-sm" style="margin-top:8px; background:var(--amber-600); color:white;" onclick="reopenGroup('${esc(d.group.id)}')">Reopen Group</button>` : ''}
+                <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
+                  ${isArchived
+                    ? `<button class="chip-sm" style="background:var(--bg-card);" onclick="unarchiveGroupById('${esc(d.group.id)}')">Unarchive</button>`
+                    : `<button class="chip-sm" style="background:var(--bg-card);" onclick="archiveGroupById('${esc(d.group.id)}')">📦 Archive</button>`}
+                  ${isCreator ? `<button class="chip-sm" style="background:var(--amber-600); color:white;" onclick="reopenGroup('${esc(d.group.id)}')">Reopen Group</button>` : ''}
+                </div>
               </div>
             ` : (!isCircle ? `
               <div class="row-between" style="background:var(--bg-card); border:1px solid var(--border-card); border-radius:16px; padding:10px 14px;">
@@ -738,6 +923,20 @@
             </div>
 
             ${state.groupTab === 'expenses' ? `
+              ${groupPending.length > 0 ? `
+                <div style="background:var(--amber-50); border:1px solid var(--amber-200); border-radius:18px; padding:12px 14px;">
+                  <div class="row-between" style="margin-bottom:6px;">
+                    <strong style="font-size:11px; color:var(--amber-700);">PENDING OFFLINE SYNC (${groupPending.length})</strong>
+                    <button class="chip-sm" style="background:var(--amber-600); color:white;" onclick="flushOfflineQueue(false)">Sync Now</button>
+                  </div>
+                  ${groupPending.map(q => `
+                    <div class="row-between" style="font-size:12px; padding:4px 0;">
+                      <span>${esc(q.payload.description)}</span>
+                      <strong>${fmtCents(q.payload.amountCents, cur)}</strong>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : ''}
               <div class="list-card">
                 ${d.expenses.length === 0 ? `<div style="padding:24px; text-align:center; font-size:12px; color:var(--text-muted);">No expenses yet.${isCompleted ? '' : ' Tap + below to add one.'}</div>` : d.expenses.map(e => {
                   const sum = splitSummary(e, d.members, d.group.groupType);
@@ -756,15 +955,26 @@
               </div>
             ` : state.groupTab === 'balances' ? `
               <div class="list-card">
-                ${d.simplifiedDebts.length === 0 ? `<div style="padding:20px; text-align:center; font-size:12px;" class="pos">Everyone is settled up!</div>` : d.simplifiedDebts.map(debt => `
+                ${d.simplifiedDebts.length === 0 ? `<div style="padding:20px; text-align:center; font-size:12px;" class="pos">Everyone is settled up!</div>` : d.simplifiedDebts.map(debt => {
+                  const rec = (d.members || []).find(x => x.id === debt.toUserId);
+                  const payerM = (d.members || []).find(x => x.id === debt.fromUserId);
+                  const famTag = (debt.fromFamilyName || debt.toFamilyName)
+                    ? `<div style="font-size:11px; color:var(--emerald-600); font-weight:600;">Family: ${esc(debt.fromFamilyName || debt.fromUserName)} → ${esc(debt.toFamilyName || debt.toUserName)}</div>` : '';
+                  const waMsg = `Hi ${debt.fromUserName}, gentle reminder for ${d.group.name}: Pending ${fmtCents(debt.amountCents, cur)} to ${debt.toUserName}.${rec && rec.upiId ? ' Pay via UPI: ' + rec.upiId : ' Settle outside and confirm in XpenseSplit.'}`;
+                  return `
                   <div class="list-row">
                     <div>
                       <div style="font-size:13px; font-weight:700;">${esc(debt.fromUserName)} owes ${esc(debt.toUserName)}</div>
+                      ${famTag}
                       <div style="font-size:13px; font-weight:700;" class="neg">${fmtCents(debt.amountCents, cur)}</div>
                     </div>
-                    ${isCompleted ? `<span class="chip-sm">Locked</span>` : `<button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);" onclick="settleDebt('${esc(debt.fromUserId)}','${esc(debt.toUserId)}',${debt.amountCents})">Settle</button>`}
+                    <div style="display:flex; gap:6px; align-items:center;">
+                      ${!isCompleted ? `<button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);" onclick="openWaText(${JSON.stringify(waMsg)}, ${JSON.stringify((payerM && payerM.whatsappPhone) || '')})">${payerM && payerM.isGuest ? 'WA Pay Info' : 'WhatsApp'}</button>` : ''}
+                      ${isCompleted ? `<span class="chip-sm">Locked</span>` : `<button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);" onclick="settleDebt('${esc(debt.fromUserId)}','${esc(debt.toUserId)}',${debt.amountCents})">Settle</button>`}
+                    </div>
                   </div>
-                `).join('')}
+                `;
+                }).join('')}
               </div>
               ${(() => {
                 if (!d.expenses.length) return '';
@@ -798,21 +1008,41 @@
             ` : `
               ${!isCompleted ? `
                 <div class="card stack-4">
-                  <div style="font-size:13px; font-weight:700;">Add Member by Email</div>
-                  <div style="display:flex; gap:8px;">
-                    <input class="field-input" id="mAddMemberEmail" type="email" placeholder="friend@email.com" />
-                    <button class="btn-dark" style="background:var(--emerald-600); white-space:nowrap;" onclick="addMemberByEmail()">Add</button>
-                  </div>
-                  ${quickFriends.length > 0 ? `
-                    <div>
-                      <div style="font-size:11px; font-weight:700; color:var(--text-muted); margin-bottom:6px;">QUICK ADD FROM PAST TRIPS</div>
-                      <div style="display:flex; flex-wrap:wrap; gap:6px;">
-                        ${quickFriends.map(f => `
-                          <button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700); border:1px solid var(--emerald-200);" onclick="quickAddFriend('${esc(f.email)}')">+ ${esc(f.name)}</button>
-                        `).join('')}
-                      </div>
+                  ${isCircle ? `
+                    <div class="pill-tabs">
+                      <button class="pill-tab ${state.memberAddMode!=='guest'?'active':''}" onclick="state.memberAddMode='user'; render();">App User</button>
+                      <button class="pill-tab ${state.memberAddMode==='guest'?'active':''}" onclick="state.memberAddMode='guest'; render();">Guest (No App)</button>
                     </div>
                   ` : ''}
+                  ${(isCircle && state.memberAddMode === 'guest') ? `
+                    <div style="font-size:13px; font-weight:700;">Add Guest Member (Circle Only)</div>
+                    <div style="font-size:11px; color:var(--text-muted);">No app account needed. Track splits &amp; send Pay Info on WhatsApp.</div>
+                    <input class="field-input" id="mGuestName" placeholder="Guest Name * (e.g. Arun)" />
+                    <input class="field-input" id="mGuestWa" placeholder="WhatsApp Number (optional)" />
+                    <input class="field-input" id="mGuestUpi" placeholder="UPI ID (optional)" />
+                    <button class="btn-emerald" style="background:#7c3aed;" onclick="addGuestMember()">Add Guest</button>
+                  ` : `
+                    <div style="font-size:13px; font-weight:700;">Add Member by Email</div>
+                    <div style="display:flex; gap:8px;">
+                      <input class="field-input" id="mAddMemberEmail" type="email" placeholder="friend@email.com" />
+                      <button class="btn-dark" style="background:var(--emerald-600); white-space:nowrap;" onclick="addMemberByEmail()">Add</button>
+                    </div>
+                    ${quickFriends.length > 0 ? `
+                      <div>
+                        <div style="font-size:11px; font-weight:700; color:var(--text-muted); margin-bottom:6px;">QUICK ADD FROM PAST TRIPS</div>
+                        <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                          ${quickFriends.map(f => `
+                            <button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700); border:1px solid var(--emerald-200);" onclick="quickAddFriend('${esc(f.email)}')">+ ${esc(f.name)}</button>
+                          `).join('')}
+                        </div>
+                      </div>
+                    ` : ''}
+                  `}
+                </div>
+              ` : ''}
+              ${isFamilyTrip ? `
+                <div style="background:var(--emerald-50); border:1px solid var(--emerald-200); border-radius:16px; padding:10px 14px; font-size:12px; color:var(--emerald-700);">
+                  <strong>Family Trip Mode:</strong> Link spouses/partners into the same family below to settle family-to-family (adults only).
                 </div>
               ` : ''}
               <div class="card">
@@ -820,17 +1050,26 @@
                 <div style="font-size:12px; color:var(--text-secondary); margin-top:4px;">Share this code so friends can join from their own device.</div>
               </div>
               <div class="list-card">
-                ${d.members.map(m => `
+                ${d.members.map(m => {
+                  const idLabel = m.isGuest ? 'Guest member' : m.email;
+                  return `
                   <div class="list-row">
                     <div class="row-start">
                       ${renderAvatar(m, '#059669', 36)}
                       <div>
-                        <strong>${esc(m.name)}${m.id === d.group.createdBy ? ' <span style="font-size:10px; color:var(--emerald-600);">(Creator)</span>' : ''}</strong>
-                        <div style="font-size:12px; color:var(--text-secondary);">${esc(m.email)}</div>
+                        <strong>${esc(m.name)}${m.id === d.group.createdBy ? ' <span style="font-size:10px; color:var(--emerald-600);">(Creator)</span>' : ''}${m.isGuest ? ' <span class="chip-sm" style="background:rgba(124,58,237,0.12); color:#7c3aed; padding:2px 6px; font-size:10px;">Guest</span>' : ''}</strong>
+                        <div style="font-size:12px; color:var(--text-secondary);">${esc(idLabel)}${m.upiId ? ' • UPI: ' + esc(m.upiId) : ''}</div>
+                        ${m.whatsappPhone ? `<div style="font-size:11px; color:var(--emerald-600); font-weight:600;">WhatsApp: ${esc(m.whatsappPhone)}</div>` : ''}
+                        ${isFamilyTrip ? `
+                          <button class="chip-sm" style="margin-top:4px; background:${m.familyGroup ? 'var(--emerald-50)' : 'var(--bg-subtle)'}; color:${m.familyGroup ? 'var(--emerald-700)' : 'var(--text-secondary)'};" onclick="openLinkFamilyModal('${esc(m.id)}')">
+                            ${m.familyGroup ? 'Family: ' + esc(m.familyGroup) + (isCompleted ? '' : ' • Edit') : (isCompleted ? 'Individual' : '+ Link Family')}
+                          </button>
+                        ` : ''}
                       </div>
                     </div>
                   </div>
-                `).join('')}
+                `;
+                }).join('')}
               </div>
             `}
           </div>
@@ -869,6 +1108,7 @@
       }
       if (m.type === 'createGroup') {
         const grpType = m.groupType || 'trip';
+        const tripMode = m.tripMode || 'friends';
         return `
           <div class="sheet-backdrop">
             <div class="sheet">
@@ -878,6 +1118,18 @@
                   <button class="pill-tab ${grpType==='trip'?'active':''}" onclick="state.modal.groupType='trip'; render();">🌴 Trip / Event</button>
                   <button class="pill-tab ${grpType==='circle'?'active':''}" onclick="state.modal.groupType='circle'; render();">🔄 Everyday Circle</button>
                 </div>
+                ${grpType === 'trip' ? `
+                  <div>
+                    <div style="font-size:11px; font-weight:700; color:var(--text-muted); margin-bottom:6px;">TRIP MODE</div>
+                    <div class="pill-tabs">
+                      <button class="pill-tab ${tripMode==='friends'?'active':''}" onclick="state.modal.tripMode='friends'; render();">👤 Friends</button>
+                      <button class="pill-tab ${tripMode==='family'?'active':''}" onclick="state.modal.tripMode='family'; render();">👨‍👩‍👧 Family Trip</button>
+                    </div>
+                    <div style="font-size:11px; color:var(--text-secondary); margin-top:4px;">
+                      ${tripMode==='family' ? 'Link adults into families/couples — settlements roll up family-to-family (adults only).' : 'Everyone splits and settles individually.'}
+                    </div>
+                  </div>
+                ` : ''}
                 <input class="field-input" id="mGrpName" placeholder="${grpType==='circle' ? 'Circle Name (e.g. Office Food Time)' : 'Group Name'}" />
                 <select class="field-select" id="mGrpCur">
                   <option value="INR">INR (₹)</option>
@@ -885,6 +1137,57 @@
                   <option value="EUR">EUR (€)</option>
                 </select>
                 <button class="btn-emerald" style="${grpType==='circle'?'background:#7c3aed;':''}" onclick="createGroup()">Create ${grpType==='circle'?'Circle':'Group'}</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+      if (m.type === 'archivedTrips') {
+        const archived = state.groups.filter(g => Boolean(g.archived));
+        return `
+          <div class="sheet-backdrop">
+            <div class="sheet">
+              <div class="sheet-head"><strong>Archived Trips (${archived.length})</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
+              <div class="sheet-body stack-4">
+                ${archived.length === 0 ? `<div style="text-align:center; padding:24px; font-size:12px; color:var(--text-muted);">No archived trips yet.</div>` : `
+                  <div class="list-card">
+                    ${archived.map(g => `
+                      <div class="list-row" onclick="state.modal=null; openGroup('${esc(g.id)}')">
+                        <div>
+                          <div style="font-size:14px; font-weight:700;">${esc(g.name)}</div>
+                          <div style="font-size:11px; color:var(--text-muted);">${g.memberCount} members • Total ${fmtCents(g.totalGroupSpendCents || 0, g.currency)}</div>
+                        </div>
+                        <button class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);" onclick="event.stopPropagation(); unarchiveGroupById('${esc(g.id)}')">Unarchive</button>
+                      </div>
+                    `).join('')}
+                  </div>
+                `}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+      if (m.type === 'linkFamily') {
+        const d = state.groupDetail;
+        const member = d && d.members.find(x => x.id === m.userId);
+        if (!d || !member) return '';
+        const existingFams = Array.from(new Set(d.members.map(x => (x.familyGroup || '').trim()).filter(Boolean)));
+        return `
+          <div class="sheet-backdrop">
+            <div class="sheet">
+              <div class="sheet-head"><strong>Link Family • ${esc(member.name)}</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
+              <div class="sheet-body stack-4">
+                <div style="font-size:12px; color:var(--text-secondary);">Members in the same family pool their expenses and settle family-to-family.</div>
+                ${existingFams.length > 0 ? `
+                  <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                    ${existingFams.map(f => `<button class="chip-sm" onclick="document.getElementById('mFamName').value=${JSON.stringify(f)}">${esc(f)}</button>`).join('')}
+                  </div>
+                ` : ''}
+                <input class="field-input" id="mFamName" placeholder="e.g. ${esc(member.name.split(' ')[0])} Family" value="${esc(member.familyGroup || '')}" />
+                <div style="display:flex; gap:8px;">
+                  ${member.familyGroup ? `<button class="btn-outline" style="color:var(--rose-700);" onclick="saveMemberFamily('${esc(member.id)}', '')">Unlink</button>` : ''}
+                  <button class="btn-emerald" onclick="saveMemberFamily('${esc(member.id)}', document.getElementById('mFamName').value)">Save Family</button>
+                </div>
               </div>
             </div>
           </div>
@@ -933,6 +1236,9 @@
                     `;
                   }).join('')}
                 </div>
+                ${isCircle ? `
+                  <button class="btn-outline" style="color:var(--emerald-700); border-color:var(--emerald-200);" onclick="shareExpensePayInfoWa('${esc(exp.id)}')">💬 Send Pay Info / Receipt on WhatsApp</button>
+                ` : ''}
                 ${isCompleted ? `
                   <div style="background:var(--amber-50); border:1px solid var(--amber-200); color:var(--amber-700); padding:10px 12px; border-radius:12px; font-size:12px; font-weight:700; text-align:center;">
                     Read-only archive — reopen group to edit or delete
@@ -1028,6 +1334,29 @@
                     ${activeGroups.map(gr => `<option value="${esc(gr.id)}" ${gr.id===d.group.id?'selected':''}>${gr.groupType==='circle'?'🔄':'🌴'} ${esc(gr.name)}</option>`).join('')}
                   </select>
                 ` : ''}
+                ${!editing ? `
+                  <div style="background:var(--bg-subtle); border:1px solid var(--border-card); border-radius:14px; padding:10px 12px;">
+                    <div class="row-between" style="margin-bottom:6px;">
+                      <strong style="font-size:12px;">🎙️ Voice Quick-Add</strong>
+                      <button type="button" class="chip-sm" style="background:${m.listening?'#dc2626':'var(--emerald-600)'}; color:white;" onclick="toggleWebVoice()">${m.listening ? 'Stop Mic' : 'Speak Expense'}</button>
+                    </div>
+                    <div style="display:flex; gap:6px;">
+                      <input class="field-input" style="padding:7px 10px; font-size:12px;" id="mVoiceText" placeholder='Say or type: "100 rs paid for tea split even"' value="${esc(m.voiceText || '')}" oninput="state.modal.voiceText=this.value;" />
+                      <button type="button" class="chip-sm" onclick="parseWebVoiceText()">Parse</button>
+                    </div>
+                    ${m.voiceDraft ? `
+                      <div style="margin-top:8px; padding:10px; border-radius:12px; background:var(--emerald-50); border:1px solid var(--emerald-200);">
+                        <div style="font-size:10px; font-weight:800; color:var(--emerald-700);">VOICE DRAFT — CONFIRM OR EDIT</div>
+                        <div style="font-size:13px; font-weight:800; margin-top:2px;">${m.voiceDraft.amountCents ? fmtCents(m.voiceDraft.amountCents, d.group.currency) : 'Amount missing'} • ${esc(m.voiceDraft.description)}</div>
+                        <div style="font-size:11px; color:var(--text-secondary);">Category: ${esc(m.voiceDraft.category)} • Split: ${esc(m.voiceDraft.splitType)} (${m.voiceDraft.included.length} members)</div>
+                        <div style="display:flex; gap:8px; margin-top:8px;">
+                          <button type="button" class="chip-sm" style="flex:1; background:var(--bg-card);" onclick="applyWebVoiceDraft(false)">Edit Details</button>
+                          <button type="button" class="chip-sm" style="flex:1; background:var(--emerald-600); color:white;" onclick="applyWebVoiceDraft(true)">Confirm &amp; Save</button>
+                        </div>
+                      </div>
+                    ` : ''}
+                  </div>
+                ` : ''}
                 <input class="field-input" id="mExpDesc" placeholder="What was this expense for?" value="${esc(m.description || '')}" oninput="state.modal.description=this.value;" />
                 <input class="field-input" id="mExpAmt" type="number" step="0.01" placeholder="Amount (${esc(d.group.currency)})" value="${esc(m.amount || '')}" oninput="state.modal.amount=this.value;" />
                 <select class="field-select" id="mExpCat" onchange="state.modal.category=this.value;">
@@ -1045,6 +1374,15 @@
                       <button type="button" class="chip-sm" style="background:var(--emerald-50); color:var(--emerald-700);" onclick="setWebAllMembers(true)">All</button>
                     </div>
                   </div>
+                  ${d.group.tripMode === 'family' ? (() => {
+                    const fams = Array.from(new Set(d.members.map(x => (x.familyGroup || '').trim()).filter(Boolean)));
+                    if (!fams.length) return '';
+                    return `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px;">${fams.map(f => {
+                      const ids = d.members.filter(x => (x.familyGroup || '').trim() === f).map(x => x.id);
+                      const allIn = ids.length > 0 && ids.every(id => included.includes(id));
+                      return `<button type="button" class="chip-sm" style="${allIn ? 'background:var(--emerald-600); color:white;' : ''}" onclick="toggleWebFamily(${JSON.stringify(ids)})">👨‍👩‍👧 ${esc(f)}</button>`;
+                    }).join('')}</div>`;
+                  })() : ''}
                   <div style="display:flex; flex-wrap:wrap; gap:6px;">
                     ${d.members.map(mem => {
                       const picked = included.includes(mem.id);
@@ -1279,18 +1617,159 @@
 
     window.createGroup = async () => {
       try {
+        const groupType = (state.modal && state.modal.groupType) || 'trip';
+        const tripMode = groupType === 'trip' ? ((state.modal && state.modal.tripMode) || 'friends') : 'friends';
         await api('/api/groups', {
           method: 'POST',
           body: JSON.stringify({
             name: document.getElementById('mGrpName').value.trim(),
             currency: document.getElementById('mGrpCur').value,
-            groupType: (state.modal && state.modal.groupType) || 'trip'
+            groupType,
+            tripMode
           })
         });
         state.modal = null;
         await loadDashboard();
         showToast('Group created!');
       } catch (e) { showToast(e.message); }
+    };
+
+    window.archiveGroupById = async (gid) => {
+      try {
+        await api('/api/groups/' + gid + '/archive', { method: 'POST', body: '{}' });
+        await loadDashboard();
+        if (state.activeGroupId === gid) await openGroup(gid);
+        showToast('Trip archived.');
+      } catch (e) { showToast(e.message); }
+    };
+
+    window.unarchiveGroupById = async (gid) => {
+      try {
+        await api('/api/groups/' + gid + '/unarchive', { method: 'POST', body: '{}' });
+        await loadDashboard();
+        if (state.activeGroupId === gid) await openGroup(gid);
+        showToast('Trip restored from archive.');
+      } catch (e) { showToast(e.message); }
+    };
+
+    window.openLinkFamilyModal = (userId) => {
+      state.modal = { type: 'linkFamily', userId };
+      render();
+    };
+
+    window.saveMemberFamily = async (userId, familyName) => {
+      if (!state.activeGroupId) return;
+      try {
+        await api('/api/groups/' + state.activeGroupId + '/members/' + userId + '/family', {
+          method: 'PUT',
+          body: JSON.stringify({ familyGroup: (familyName || '').trim() || null })
+        });
+        state.modal = null;
+        await openGroup(state.activeGroupId);
+        await loadDashboard();
+        showToast('Family link updated!');
+      } catch (e) { showToast(e.message); }
+    };
+
+    window.addGuestMember = async () => {
+      if (!state.activeGroupId) return;
+      try {
+        const name = (document.getElementById('mGuestName')?.value || '').trim();
+        const whatsappPhone = (document.getElementById('mGuestWa')?.value || '').trim();
+        const upiId = (document.getElementById('mGuestUpi')?.value || '').trim();
+        await api('/api/groups/' + state.activeGroupId + '/guests', {
+          method: 'POST',
+          body: JSON.stringify({ name, whatsappPhone: whatsappPhone || null, upiId: upiId || null })
+        });
+        await openGroup(state.activeGroupId);
+        await loadDashboard();
+        showToast('Guest member added!');
+      } catch (e) { showToast(e.message); }
+    };
+
+    window.shareExpensePayInfoWa = (expenseId) => {
+      const d = state.groupDetail;
+      const exp = d && d.expenses.find(x => x.id === expenseId);
+      if (!d || !exp) return;
+      const payer = (d.members || []).find(m => m.id === exp.paidBy);
+      const lines = [
+        `*${d.group.name}* — ${exp.description}`,
+        `Total: ${fmtCents(exp.amountCents, d.group.currency)} (Paid by ${exp.paidByName})`,
+        ...(payer && payer.upiId ? [`Pay ${exp.paidByName} via UPI: ${payer.upiId}`] : []),
+        '',
+        ...(exp.splits || []).filter(s => s.shareCents > 0).map(s => `• ${s.userName}: ${fmtCents(s.shareCents, d.group.currency)}`)
+      ];
+      openWaText(lines.join('\n'), '');
+    };
+
+    window.toggleWebFamily = (ids) => {
+      const inc = new Set(state.modal.included || []);
+      const allIn = ids.every(id => inc.has(id));
+      ids.forEach(id => allIn ? inc.delete(id) : inc.add(id));
+      state.modal.included = Array.from(inc);
+      if (state.modal.splitType === 'percentage') seedModalPercents();
+      render();
+    };
+
+    let _webRec = null;
+    window.toggleWebVoice = () => {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        return showToast('Browser mic not supported here — type a phrase and tap Parse!');
+      }
+      if (state.modal && state.modal.listening && _webRec) {
+        _webRec.stop();
+        state.modal.listening = false;
+        render();
+        return;
+      }
+      _webRec = new SR();
+      _webRec.lang = 'en-IN';
+      _webRec.interimResults = true;
+      state.modal.listening = true;
+      render();
+      _webRec.onresult = (ev) => {
+        const txt = Array.from(ev.results).map(r => r[0].transcript).join(' ');
+        if (state.modal) {
+          state.modal.voiceText = txt;
+          if (ev.results[ev.results.length - 1].isFinal) {
+            state.modal.listening = false;
+            parseWebVoiceText();
+          } else {
+            render();
+          }
+        }
+      };
+      _webRec.onerror = () => { if (state.modal) { state.modal.listening = false; render(); } };
+      _webRec.start();
+    };
+
+    window.parseWebVoiceText = () => {
+      const d = state.groupDetail;
+      const m = state.modal;
+      if (!d || !m) return;
+      const txt = m.voiceText || document.getElementById('mVoiceText')?.value || '';
+      if (!txt.trim()) return showToast('Speak or type an expense first.');
+      m.voiceDraft = parseVoiceExpenseWeb(txt, d.members, state.user.id, m.category);
+      render();
+    };
+
+    window.applyWebVoiceDraft = async (submitNow) => {
+      const m = state.modal;
+      if (!m || !m.voiceDraft) return;
+      const dr = m.voiceDraft;
+      if (dr.amountCents) m.amount = (dr.amountCents / 100).toFixed(2);
+      m.description = dr.description;
+      m.category = dr.category;
+      m.paidBy = dr.paidBy;
+      m.splitType = dr.splitType;
+      m.included = dr.included;
+      m.voiceDraft = null;
+      if (m.splitType === 'percentage') seedModalPercents();
+      render();
+      if (submitNow) {
+        await saveExpense();
+      }
     };
 
     window.joinGroup = async () => {
@@ -1578,18 +2057,32 @@
           scheduleRule: freq === 'weekly' ? `weekly:${wd}` : `monthly_day:${Math.min(28, now.getDate())}`
         } : undefined;
 
-        await api('/api/groups/' + d.group.id + '/expenses' + (isEdit ? '/' + m.expenseId : ''), {
-          method: isEdit ? 'PUT' : 'POST',
-          body: JSON.stringify({
-            description, amountCents, paidBy, splitType,
-            category, expenseDate: m.expenseDate || now.toISOString().slice(0, 10), splits,
-            ...(recurring ? { recurring } : {})
-          })
-        });
-        state.modal = null;
-        await openGroup(d.group.id);
-        await loadDashboard();
-        showToast(isEdit ? 'Expense updated!' : 'Expense added!');
+        const clientMutationId = isEdit ? undefined : ('web_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7));
+        const payload = {
+          description, amountCents, paidBy, splitType,
+          category, expenseDate: m.expenseDate || now.toISOString().slice(0, 10), splits,
+          ...(recurring ? { recurring } : {}),
+          ...(clientMutationId ? { clientMutationId } : {})
+        };
+        try {
+          await api('/api/groups/' + d.group.id + '/expenses' + (isEdit ? '/' + m.expenseId : ''), {
+            method: isEdit ? 'PUT' : 'POST',
+            body: JSON.stringify(payload)
+          });
+          state.modal = null;
+          await openGroup(d.group.id);
+          await loadDashboard();
+          showToast(isEdit ? 'Expense updated!' : 'Expense added!');
+        } catch (e) {
+          if (!isEdit && e.isNetwork) {
+            saveQueue([...state.offlineQueue, { id: clientMutationId, groupId: d.group.id, payload }]);
+            state.modal = null;
+            render();
+            showToast('Offline — saved to Trip Queue! Will auto-sync.');
+            return;
+          }
+          throw e;
+        }
       } catch (e) { showToast(e.message); }
     };
 
@@ -1599,8 +2092,13 @@
           method: 'POST',
           body: JSON.stringify({ fromUserId, toUserId, amountCents, note: 'Settled via web' })
         });
+        const d = state.groupDetail;
+        const friend = d && d.members.find(x => x.id === (fromUserId === state.user.id ? toUserId : fromUserId));
         await openGroup(state.activeGroupId);
         await loadDashboard();
+        if (friend && friend.isGuest) {
+          openWaText(`Settled in *${d.group.name}* (${fmtCents(amountCents, d.group.currency)}). Payment receipt confirmed in XpenseSplit!`, friend.whatsappPhone || '');
+        }
         showToast('Settlement recorded!');
       } catch (e) { showToast(e.message); }
     };
