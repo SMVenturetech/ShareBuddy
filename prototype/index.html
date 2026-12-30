@@ -1414,8 +1414,8 @@
                         <div style="font-size:13px; font-weight:800; margin-top:2px;">${m.voiceDraft.amountCents ? fmtCents(m.voiceDraft.amountCents, d.group.currency) : 'Amount missing'} • ${esc(m.voiceDraft.description)}</div>
                         <div style="font-size:11px; color:var(--text-secondary);">Category: ${esc(m.voiceDraft.category)} • Split: ${esc(m.voiceDraft.splitType)} (${m.voiceDraft.included.length} members)</div>
                         <div style="display:flex; gap:8px; margin-top:8px;">
-                          <button type="button" class="chip-sm" style="flex:1; background:var(--bg-card);" onclick="applyWebVoiceDraft(false)">Edit Details</button>
-                          <button type="button" class="chip-sm" style="flex:1; background:var(--emerald-600); color:white;" onclick="applyWebVoiceDraft(true)">Confirm &amp; Save</button>
+                          <button type="button" class="chip-sm" style="flex:1; background:var(--bg-card);" onclick="state.modal.voiceDraft=null; render();">Discard</button>
+                          <button type="button" class="chip-sm" style="flex:2; background:var(--emerald-600); color:white;" onclick="applyWebVoiceDraft(false)">Confirm &amp; Review</button>
                         </div>
                       </div>
                     ` : ''}

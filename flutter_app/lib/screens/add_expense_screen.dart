@@ -600,7 +600,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
                                 Expanded(
-                                  flex: 3,
+                                  flex: 7,
                                   child: Container(
                                     padding:
                                         const EdgeInsets.symmetric(vertical: 18, horizontal: 14),
@@ -671,7 +671,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                                 ),
                                 const SizedBox(width: 10),
                                 Expanded(
-                                  flex: 2,
+                                  flex: 3,
                                   child: InkWell(
                                     onTap: _saving
                                         ? null
@@ -802,27 +802,25 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                                       children: [
                                         Expanded(
                                           child: OutlinedButton(
-                                            onPressed: () => _applyVoiceDraft(activeDetail, draft),
+                                            onPressed: () => setState(() => _voiceDraft = null),
                                             style: OutlinedButton.styleFrom(
-                                              foregroundColor: accentText,
-                                              side: BorderSide(color: accentBorder),
+                                              foregroundColor: colors.textSecondary,
+                                              side: BorderSide(color: colors.border),
                                               shape: RoundedRectangleBorder(
                                                 borderRadius: BorderRadius.circular(12),
                                               ),
                                             ),
-                                            child: const Text('Edit Details',
+                                            child: const Text('Discard',
                                                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                                           ),
                                         ),
                                         const SizedBox(width: 10),
                                         Expanded(
+                                          flex: 2,
                                           child: FilledButton(
-                                            onPressed: (!draft.isValidAmount || _saving)
+                                            onPressed: _saving
                                                 ? null
-                                                : () async {
-                                                    _applyVoiceDraft(activeDetail, draft);
-                                                    await _submit(activeDetail);
-                                                  },
+                                                : () => _applyVoiceDraft(activeDetail, draft),
                                             style: FilledButton.styleFrom(
                                               backgroundColor: accentColor,
                                               foregroundColor: Colors.white,
@@ -830,7 +828,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                                                 borderRadius: BorderRadius.circular(12),
                                               ),
                                             ),
-                                            child: const Text('Confirm & Save',
+                                            child: const Text('Confirm & Review',
                                                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                                           ),
                                         ),
