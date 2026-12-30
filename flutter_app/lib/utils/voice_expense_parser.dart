@@ -69,38 +69,52 @@ const Map<String, List<String>> _kCategoryKeywords = {
   'Wifi/Utilities': ['wifi', 'internet', 'broadband', 'electricity', 'current', 'water bill', 'gas', 'rent', 'bill'],
 };
 
+double _scaleMultiplierForUnit(String? unitRaw) {
+  final u = (unitRaw ?? '').trim().toLowerCase();
+  if (u.startsWith('crore') || u == 'cr') return 10000000;
+  if (u.startsWith('lakh') || u.startsWith('lac')) return 100000;
+  if (u.startsWith('thousand') || u == 'k') return 1000;
+  if (u.startsWith('hundred')) return 100;
+  return 1;
+}
+
 VoiceExpenseDraft parseVoiceExpense({
   required String transcript,
   required List<AppUser> members,
   required String currentUserId,
   required String defaultCategory,
+  String existingDescription = '',
 }) {
   final raw = transcript.trim();
   final lower = raw.toLowerCase();
 
-  // 1. Extract amount (supports "100", "rs 100", "₹250.50", "1,250", "100 rupees/bucks")
+  // 1. Extract amount (supports Indian commas "2,50,000" / "2,50000", decimals "2.5",
+  // and Indian/English scale words: lakhs/lac, crores/cr, thousand/k, hundred).
   int? amountCents;
   final amountMatches = RegExp(
-    r'(?:rs\.?|inr|₹)?\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d{1,2})?)\s*(?:rs\.?|rupees?|bucks?|inr)?',
+    r'(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)\s*(crores?|cr|lakhs?|lacs?|thousands?|k|hundreds?)?\s*(?:rs\.?|rupees?|bucks?|inr)?',
     caseSensitive: false,
   ).allMatches(raw);
 
   for (final m in amountMatches) {
     final full = (m.group(0) ?? '').toLowerCase();
     final numStr = (m.group(1) ?? '').replaceAll(',', '');
+    final unit = m.group(2);
     final parsed = double.tryParse(numStr);
     if (parsed != null && parsed > 0) {
       // Avoid picking tiny percentages like "50%" as amount if followed by %
       final end = m.end;
       if (end < raw.length && raw[end] == '%') continue;
-      // Prefer matches that either look like money or take the first positive number
-      if (full.contains('rs') ||
+
+      final scaled = parsed * _scaleMultiplierForUnit(unit);
+      final hasMoneyHint = unit != null ||
+          full.contains('rs') ||
           full.contains('rupee') ||
           full.contains('buck') ||
-          full.contains('₹') ||
-          amountCents == null) {
-        amountCents = (parsed * 100).round();
-        if (full.contains('rs') || full.contains('rupee') || full.contains('₹')) {
+          full.contains('₹');
+      if (hasMoneyHint || amountCents == null) {
+        amountCents = (scaled * 100).round();
+        if (hasMoneyHint) {
           break;
         }
       }
@@ -144,7 +158,7 @@ VoiceExpenseDraft parseVoiceExpense({
     }
   }
 
-  // 5. Detect included participants if explicitly named (e.g. "split between Sanoj and Lijo", "except Rahul")
+  // 5. Detect included participants if explicitly named
   List<String> includedIds = members.map((m) => m.id).toList();
   final exceptMatch = RegExp(r'\b(?:except|without|exclude|excluding)\s+(.+)$', caseSensitive: false)
       .firstMatch(lower);
@@ -180,7 +194,6 @@ VoiceExpenseDraft parseVoiceExpense({
         }
       }
       if (matched.isNotEmpty) {
-        // Always ensure at least 1 participant; include payer too if "with X" was used
         if (lower.contains(' with ') && paidBy != null && !matched.contains(paidBy)) {
           matched.insert(0, paidBy);
         }
@@ -189,31 +202,32 @@ VoiceExpenseDraft parseVoiceExpense({
     }
   }
 
-  // 6. Clean description
+  // 6. Clean description (strip amount tokens, Indian commas, scale words & filler phrases)
   var desc = raw;
   desc = desc.replaceAll(
-    RegExp(r'(?:rs\.?|inr|₹)\s*\d+(?:,\d{3})*(?:\.\d{1,2})?', caseSensitive: false),
-    ' ',
-  );
-  desc = desc.replaceAll(
-    RegExp(r'\b\d+(?:,\d{3})*(?:\.\d{1,2})?\s*(?:rs\.?|rupees?|bucks?|inr)\b', caseSensitive: false),
-    ' ',
-  );
-  desc = desc.replaceAll(
     RegExp(
-      r'\b(paid by|split|equally|equal|even|evenly|between|among|percentage|percent|exact)\b',
+      r'(?:rs\.?|inr|₹)?\s*\d+(?:,\d+)*(?:\.\d{1,2})?\s*(?:crores?|cr|lakhs?|lacs?|thousands?|k|hundreds?)?\s*(?:rs\.?|rupees?|bucks?|inr)?',
       caseSensitive: false,
     ),
     ' ',
   );
-  // Remove leading standalone amount if still present
-  desc = desc.replaceFirst(RegExp(r'^\s*\d+(?:\.\d{1,2})?\s*'), ' ');
-  desc = desc.replaceAll(RegExp(r'\b(?:i\s+paid|paid|for|spent|on|rupees?|rs)\b', caseSensitive: false), ' ');
+  desc = desc.replaceAll(
+    RegExp(
+      r'\b(make it|set it to|set to|change to|paid by|split|equally|equal|even|evenly|between|among|percentage|percent|exact)\b',
+      caseSensitive: false,
+    ),
+    ' ',
+  );
+  desc = desc.replaceAll(
+    RegExp(r'\b(?:i\s+paid|paid|for|spent|on|rupees?|rs|inr)\b', caseSensitive: false),
+    ' ',
+  );
   desc = desc.replaceAll(RegExp(r'\s+'), ' ').trim();
   desc = desc.replaceAll(RegExp(r'^[,.\-:]+|[,.\-:]+$'), '').trim();
 
   if (desc.isEmpty) {
-    desc = category;
+    final existing = existingDescription.trim();
+    desc = existing.isNotEmpty ? existing : category;
   } else {
     desc = desc[0].toUpperCase() + desc.substring(1);
     if (desc.length > 60) {

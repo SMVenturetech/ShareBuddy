@@ -175,6 +175,26 @@ void main() {
     expect(d2.category, 'Transport');
     expect(d2.paidByUserId, 'u2');
     expect(d2.includedUserIds, ['u1', 'u2']);
+
+    final d3 = parseVoiceExpense(
+      transcript: '2.5 lakhs hotel stay',
+      members: members,
+      currentUserId: 'u1',
+      defaultCategory: 'Other',
+    );
+    expect(d3.amountCents, 25000000);
+    expect(d3.category, 'Stay');
+    expect(d3.description, 'Hotel stay');
+
+    final d4 = parseVoiceExpense(
+      transcript: 'make it 2,50000',
+      members: members,
+      currentUserId: 'u1',
+      defaultCategory: 'Food',
+      existingDescription: 'Office dinner',
+    );
+    expect(d4.amountCents, 25000000);
+    expect(d4.description, 'Office dinner');
   });
 
   test('GroupSummary and SimplifiedDebt parse family trip, archive, and guest fields', () {

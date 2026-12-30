@@ -277,6 +277,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
       members: detail.members,
       currentUserId: widget.currentUserId,
       defaultCategory: _category,
+      existingDescription: _descCtrl.text,
     );
     setState(() {
       _voiceDraft = draft;
@@ -594,86 +595,156 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                           ),
                         ],
                         if (!_isEditing && widget.prefillRecurringBill == null) ...[
-                          Container(
-                            margin: const EdgeInsets.only(bottom: 14),
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: _listening ? accentBg : colors.cardAlt,
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(
-                                color: _listening ? accentBorder : colors.border,
-                              ),
-                            ),
-                            child: Column(
+                          IntrinsicHeight(
+                            child: Row(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Row(
-                                  children: [
-                                    InkWell(
-                                      onTap: _saving ? null : () => _toggleVoiceListening(activeDetail),
-                                      borderRadius: BorderRadius.circular(12),
-                                      child: Container(
-                                        width: 40,
-                                        height: 40,
-                                        decoration: BoxDecoration(
-                                          color: _listening ? Colors.red : accentColor,
-                                          borderRadius: BorderRadius.circular(12),
-                                        ),
-                                        child: Icon(
-                                          _listening ? Icons.stop_rounded : Icons.mic_rounded,
-                                          color: Colors.white,
-                                          size: 20,
-                                        ),
-                                      ),
+                                Expanded(
+                                  flex: 3,
+                                  child: Container(
+                                    padding:
+                                        const EdgeInsets.symmetric(vertical: 18, horizontal: 14),
+                                    decoration: BoxDecoration(
+                                      color: colors.cardAlt,
+                                      borderRadius: BorderRadius.circular(24),
+                                      border: Border.all(color: colors.border),
                                     ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: GestureDetector(
-                                        onTap: _saving
-                                            ? null
-                                            : () => _toggleVoiceListening(activeDetail),
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              _listening
-                                                  ? 'Listening... Tap mic to finish'
-                                                  : 'Speak Expense (Voice Quick-Add)',
-                                              style: TextStyle(
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w700,
-                                                color: colors.textPrimary,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 2),
-                                            Text(
-                                              _liveTranscript.isNotEmpty
-                                                  ? '"$_liveTranscript"'
-                                                  : 'Say e.g. "100 rs paid for tea split even"',
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                color: _liveTranscript.isNotEmpty
-                                                    ? accentText
-                                                    : colors.textMuted,
-                                              ),
-                                            ),
-                                          ],
+                                    child: Column(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'TOTAL AMOUNT',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                            letterSpacing: 0.8,
+                                            color: colors.textMuted,
+                                          ),
                                         ),
-                                      ),
+                                        const SizedBox(height: 4),
+                                        FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          alignment: Alignment.centerLeft,
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                symbol,
+                                                style: TextStyle(
+                                                  fontSize: 28,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: colors.textMuted,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              IntrinsicWidth(
+                                                child: TextField(
+                                                  controller: _amountCtrl,
+                                                  autofocus: true,
+                                                  keyboardType:
+                                                      const TextInputType.numberWithOptions(
+                                                          decimal: true),
+                                                  onChanged: (_) => setState(() {}),
+                                                  textAlign: TextAlign.left,
+                                                  style: TextStyle(
+                                                    fontSize: 34,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: colors.textPrimary,
+                                                  ),
+                                                  decoration: InputDecoration(
+                                                    hintText: '0.00',
+                                                    hintStyle: TextStyle(
+                                                        color: colors.textMuted.withOpacity(0.5)),
+                                                    border: InputBorder.none,
+                                                    isDense: true,
+                                                    contentPadding: EdgeInsets.zero,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ],
-                                ),
-                                if (_voiceError != null) ...[
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    _voiceError!,
-                                    style: TextStyle(fontSize: 11, color: colors.dangerText),
                                   ),
-                                ],
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  flex: 2,
+                                  child: InkWell(
+                                    onTap: _saving
+                                        ? null
+                                        : () => _toggleVoiceListening(activeDetail),
+                                    borderRadius: BorderRadius.circular(24),
+                                    child: Container(
+                                      padding:
+                                          const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+                                      decoration: BoxDecoration(
+                                        color: _listening ? accentBg : colors.cardAlt,
+                                        borderRadius: BorderRadius.circular(24),
+                                        border: Border.all(
+                                          color: _listening ? accentBorder : colors.border,
+                                        ),
+                                      ),
+                                      child: Column(
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        children: [
+                                          Container(
+                                            width: 40,
+                                            height: 40,
+                                            decoration: BoxDecoration(
+                                              color: _listening ? Colors.red : accentColor,
+                                              borderRadius: BorderRadius.circular(14),
+                                            ),
+                                            child: Icon(
+                                              _listening ? Icons.stop_rounded : Icons.mic_rounded,
+                                              color: Colors.white,
+                                              size: 21,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 6),
+                                          Text(
+                                            _listening ? 'Listening...' : 'Voice Add',
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: colors.textPrimary,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            _liveTranscript.isNotEmpty
+                                                ? '"$_liveTranscript"'
+                                                : 'e.g. "2.5 lakhs"',
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              color: _liveTranscript.isNotEmpty
+                                                  ? accentText
+                                                  : colors.textMuted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ],
                             ),
                           ),
+                          if (_voiceError != null) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              _voiceError!,
+                              style: TextStyle(fontSize: 11, color: colors.dangerText),
+                            ),
+                          ],
                           if (_voiceDraft != null) ...[
+                            const SizedBox(height: 12),
                             Builder(builder: (_) {
                               final draft = _voiceDraft!;
                               final payerName = activeDetail.members
@@ -682,7 +753,6 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                                       ?.shortName ??
                                   'Member';
                               return Container(
-                                margin: const EdgeInsets.only(bottom: 14),
                                 padding: const EdgeInsets.all(14),
                                 decoration: BoxDecoration(
                                   color: accentBg,
@@ -771,65 +841,66 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                               );
                             }),
                           ],
-                        ],
-                        // Large Bold Currency Input
-                        Container(
-                          padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
-                          decoration: BoxDecoration(
-                            color: colors.cardAlt,
-                            borderRadius: BorderRadius.circular(24),
-                            border: Border.all(color: colors.border),
-                          ),
-                          child: Column(
-                            children: [
-                              Text(
-                                'TOTAL AMOUNT',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.8,
-                                  color: colors.textMuted,
+                        ] else ...[
+                          // Edit / Recurring Bill Full-Width Total Amount
+                          Container(
+                            padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+                            decoration: BoxDecoration(
+                              color: colors.cardAlt,
+                              borderRadius: BorderRadius.circular(24),
+                              border: Border.all(color: colors.border),
+                            ),
+                            child: Column(
+                              children: [
+                                Text(
+                                  'TOTAL AMOUNT',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.8,
+                                    color: colors.textMuted,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 4),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Text(
-                                    symbol,
-                                    style: TextStyle(
-                                      fontSize: 30,
-                                      fontWeight: FontWeight.w800,
-                                      color: colors.textMuted,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  IntrinsicWidth(
-                                    child: TextField(
-                                      controller: _amountCtrl,
-                                      autofocus: true,
-                                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                      onChanged: (_) => setState(() {}),
-                                      textAlign: TextAlign.center,
+                                const SizedBox(height: 4),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Text(
+                                      symbol,
                                       style: TextStyle(
-                                        fontSize: 36,
+                                        fontSize: 30,
                                         fontWeight: FontWeight.w800,
-                                        color: colors.textPrimary,
-                                      ),
-                                      decoration: InputDecoration(
-                                        hintText: '0.00',
-                                        hintStyle: TextStyle(color: colors.textMuted.withOpacity(0.5)),
-                                        border: InputBorder.none,
-                                        isDense: true,
-                                        contentPadding: EdgeInsets.zero,
+                                        color: colors.textMuted,
                                       ),
                                     ),
-                                  ),
-                                ],
-                              ),
-                            ],
+                                    const SizedBox(width: 4),
+                                    IntrinsicWidth(
+                                      child: TextField(
+                                        controller: _amountCtrl,
+                                        autofocus: true,
+                                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                        onChanged: (_) => setState(() {}),
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 36,
+                                          fontWeight: FontWeight.w800,
+                                          color: colors.textPrimary,
+                                        ),
+                                        decoration: InputDecoration(
+                                          hintText: '0.00',
+                                          hintStyle: TextStyle(color: colors.textMuted.withOpacity(0.5)),
+                                          border: InputBorder.none,
+                                          isDense: true,
+                                          contentPadding: EdgeInsets.zero,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
+                        ],
                         const SizedBox(height: 18),
                         Text(
                           'Description',
