@@ -155,6 +155,53 @@ class ApiClient {
     );
   }
 
+  Future<({String token, AppUser user})> googleSignIn({required String idToken}) async {
+    final data = await _request(
+      'POST',
+      '/api/auth/google',
+      authenticated: false,
+      body: {'idToken': idToken},
+    );
+    return (
+      token: data['token'] as String,
+      user: AppUser.fromJson(data['user'] as Map<String, dynamic>),
+    );
+  }
+
+  Future<String> sendEmailLoginOtp({required String email, String? name}) async {
+    final data = await _request(
+      'POST',
+      '/api/auth/email-otp/send',
+      authenticated: false,
+      body: {
+        'email': email,
+        if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+      },
+    );
+    return (data['message'] as String?) ?? 'Login code sent to $email.';
+  }
+
+  Future<({String token, AppUser user})> verifyEmailLoginOtp({
+    required String email,
+    required String otp,
+    String? name,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/api/auth/email-otp/verify',
+      authenticated: false,
+      body: {
+        'email': email,
+        'otp': otp,
+        if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+      },
+    );
+    return (
+      token: data['token'] as String,
+      user: AppUser.fromJson(data['user'] as Map<String, dynamic>),
+    );
+  }
+
   Future<AppUser> fetchMe() async {
     final data = await _request('GET', '/api/auth/me');
     return AppUser.fromJson(data['user'] as Map<String, dynamic>);

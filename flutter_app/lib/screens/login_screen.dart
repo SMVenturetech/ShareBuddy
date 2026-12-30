@@ -77,6 +77,27 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
   }
 
+  Future<void> _signInWithGoogle() async {
+    final ok = await ref.read(authProvider.notifier).loginWithGoogle();
+    if (ok && mounted) {
+      ref.invalidate(groupsProvider);
+      ref.invalidate(summaryProvider);
+    }
+  }
+
+  Future<void> _openEmailOtpSheet() async {
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _EmailOtpLoginSheet(initialEmail: _emailCtrl.text.trim()),
+    );
+    if (ok == true && mounted) {
+      ref.invalidate(groupsProvider);
+      ref.invalidate(summaryProvider);
+    }
+  }
+
   Future<void> _openForgotPasswordSheet() async {
     final resetEmail = await showModalBottomSheet<String>(
       context: context,
@@ -556,6 +577,86 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   ),
                                 ),
                         ),
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            Expanded(child: Divider(color: colors.divider)),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              child: Text(
+                                'OR QUICK SIGN IN',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.7,
+                                  color: colors.textMuted,
+                                ),
+                              ),
+                            ),
+                            Expanded(child: Divider(color: colors.divider)),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        OutlinedButton(
+                          onPressed: auth.busy ? null : _signInWithGoogle,
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                            side: BorderSide(color: colors.border),
+                            backgroundColor: colors.cardAlt,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                width: 22,
+                                height: 22,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: colors.border),
+                                ),
+                                child: const Text(
+                                  'G',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w900,
+                                    color: Color(0xFF4285F4),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                'Continue with Google (Gmail)',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.textPrimary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: auth.busy ? null : _openEmailOtpSheet,
+                          icon: const Icon(Icons.mark_email_read_outlined, size: 18),
+                          label: const Text(
+                            'Sign in with 1-Time Email Code',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppPalette.emerald600,
+                            side: BorderSide(color: colors.emeraldBorder),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -576,6 +677,221 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   letterSpacing: 1.4,
                   color: colors.textMuted,
                 ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EmailOtpLoginSheet extends ConsumerStatefulWidget {
+  final String initialEmail;
+
+  const _EmailOtpLoginSheet({required this.initialEmail});
+
+  @override
+  ConsumerState<_EmailOtpLoginSheet> createState() => _EmailOtpLoginSheetState();
+}
+
+class _EmailOtpLoginSheetState extends ConsumerState<_EmailOtpLoginSheet> {
+  final _emailCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController();
+  final _otpCtrl = TextEditingController();
+  bool _codeSent = false;
+  bool _busy = false;
+  String? _info;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _emailCtrl.text = widget.initialEmail;
+  }
+
+  @override
+  void dispose() {
+    _emailCtrl.dispose();
+    _nameCtrl.dispose();
+    _otpCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sendCode() async {
+    final email = _emailCtrl.text.trim();
+    if (!email.contains('@')) {
+      setState(() => _error = 'Please enter a valid email address.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _info = null;
+    });
+    try {
+      final api = ref.read(apiClientProvider);
+      final msg = await api.sendEmailLoginOtp(email: email, name: _nameCtrl.text.trim());
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _codeSent = true;
+          _info = msg;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = e.toString();
+        });
+      }
+    }
+  }
+
+  Future<void> _verifyAndSignIn() async {
+    final email = _emailCtrl.text.trim();
+    final otp = _otpCtrl.text.trim();
+    if (!RegExp(r'^\d{6}$').hasMatch(otp)) {
+      setState(() => _error = 'Enter the 6-digit code sent to your email.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final ok = await ref.read(authProvider.notifier).verifyEmailLoginOtp(
+          email: email,
+          otp: otp,
+          name: _nameCtrl.text.trim(),
+        );
+    if (!mounted) return;
+    if (ok) {
+      Navigator.of(context).pop(true);
+    } else {
+      setState(() {
+        _busy = false;
+        _error = ref.read(authProvider).error ?? 'Invalid code.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: Container(
+        decoration: BoxDecoration(
+          color: colors.card,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Sign In with Email Code',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: colors.textPrimary,
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: Icon(Icons.close_rounded, color: colors.textSecondary),
+                ),
+              ],
+            ),
+            Text(
+              'Works for Outlook, Yahoo, iCloud, work emails & Gmail — no password required.',
+              style: TextStyle(fontSize: 12, color: colors.textMuted),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _emailCtrl,
+              enabled: !_codeSent && !_busy,
+              keyboardType: TextInputType.emailAddress,
+              decoration: InputDecoration(
+                labelText: 'Email Address',
+                prefixIcon: const Icon(Icons.email_outlined),
+                filled: true,
+                fillColor: colors.inputFill,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+            ),
+            if (!_codeSent) ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: _nameCtrl,
+                enabled: !_busy,
+                textCapitalization: TextCapitalization.words,
+                decoration: InputDecoration(
+                  labelText: 'Your Name (if new user)',
+                  prefixIcon: const Icon(Icons.person_outline_rounded),
+                  filled: true,
+                  fillColor: colors.inputFill,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+            ] else ...[
+              const SizedBox(height: 12),
+              if (_info != null)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: colors.emeraldBg,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: colors.emeraldBorder),
+                  ),
+                  child: Text(
+                    _info!,
+                    style: TextStyle(
+                      color: colors.emeraldText,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              TextField(
+                controller: _otpCtrl,
+                enabled: !_busy,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                decoration: InputDecoration(
+                  labelText: '6-Digit Login Code',
+                  counterText: '',
+                  prefixIcon: const Icon(Icons.verified_user_outlined),
+                  filled: true,
+                  fillColor: colors.inputFill,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(_error!, style: TextStyle(color: colors.dangerText, fontSize: 12)),
+            ],
+            const SizedBox(height: 14),
+            FilledButton(
+              onPressed: _busy ? null : (_codeSent ? _verifyAndSignIn : _sendCode),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppPalette.emerald600,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+              child: Text(
+                _busy ? 'Please wait...' : (_codeSent ? 'Verify & Sign In' : 'Send 1-Time Code'),
+                style: const TextStyle(fontWeight: FontWeight.w700),
               ),
             ),
           ],

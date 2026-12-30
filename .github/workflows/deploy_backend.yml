@@ -96,6 +96,7 @@ jobs:
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           RESEND_FROM: ${{ secrets.RESEND_FROM }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
         run: |
           set -euo pipefail
           if [ -n "${JWT_SECRET:-}" ]; then
@@ -106,5 +107,8 @@ jobs:
           fi
           if [ -n "${RESEND_FROM:-}" ]; then
             printf '%s' "$RESEND_FROM" | npx wrangler secret put RESEND_FROM
+          fi
+          if [ -n "${GOOGLE_CLIENT_ID:-}" ]; then
+            printf '%s' "$GOOGLE_CLIENT_ID" | npx wrangler secret put GOOGLE_CLIENT_ID
           fi
           npx wrangler deploy

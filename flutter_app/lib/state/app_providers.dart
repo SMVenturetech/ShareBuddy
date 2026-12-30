@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/auth_storage.dart';
@@ -181,7 +182,73 @@ class AuthNotifier extends StateNotifier<AuthState> {
     state = state.copyWith(user: updatedUser);
   }
 
+  Future<bool> loginWithGoogle() async {
+    state = state.copyWith(busy: true, clearError: true);
+    try {
+      const webClientId = String.fromEnvironment('GOOGLE_WEB_CLIENT_ID', defaultValue: '');
+      final google = GoogleSignIn(
+        scopes: const ['email', 'profile'],
+        serverClientId: webClientId.isNotEmpty ? webClientId : null,
+      );
+      final account = await google.signIn();
+      if (account == null) {
+        state = state.copyWith(busy: false);
+        return false;
+      }
+      final auth = await account.authentication;
+      final idToken = auth.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        state = state.copyWith(
+          busy: false,
+          error:
+              'Google Sign-In needs GOOGLE_WEB_CLIENT_ID & keystore SHA-1 configured in Google Cloud Console. Use Email Code or Password meanwhile.',
+        );
+        return false;
+      }
+      final res = await _api.googleSignIn(idToken: idToken);
+      await _storage.saveSession(token: res.token, user: res.user);
+      state = state.copyWith(busy: false, user: res.user);
+      return true;
+    } catch (e) {
+      state = state.copyWith(
+        busy: false,
+        error: 'Google Sign-In unavailable ($e). Try Email Code or Password below.',
+      );
+      return false;
+    }
+  }
+
+  Future<String?> sendEmailLoginOtp(String email, {String? name}) async {
+    state = state.copyWith(busy: true, clearError: true);
+    try {
+      final msg = await _api.sendEmailLoginOtp(email: email, name: name);
+      state = state.copyWith(busy: false);
+      return msg;
+    } catch (e) {
+      state = state.copyWith(busy: false, error: e.toString());
+      return null;
+    }
+  }
+
+  Future<bool> verifyEmailLoginOtp({
+    required String email,
+    required String otp,
+    String? name,
+  }) async {
+    state = state.copyWith(busy: true, clearError: true);
+    try {
+      final res = await _api.verifyEmailLoginOtp(email: email, otp: otp, name: name);
+      await _storage.saveSession(token: res.token, user: res.user);
+      state = state.copyWith(busy: false, user: res.user);
+      return true;
+    } catch (e) {
+      state = state.copyWith(busy: false, error: e.toString());
+      return false;
+    }
+  }
+
   Future<void> logout() async {
+    await GoogleSignIn().signOut().catchError((_) => null);
     await _storage.clearSession();
     await _api.offlineCache.clearAllCaches();
     state = const AuthState(initializing: false);

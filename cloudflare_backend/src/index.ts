@@ -721,10 +721,19 @@ export default {
           return errorJson('Email and password are required.');
         }
 
-        const userRow = await env.DB.prepare('SELECT * FROM users WHERE email = ?')
+        const userRow = await env.DB.prepare("SELECT * FROM users WHERE email = ? AND password_hash != 'DELETED'")
           .bind(email)
           .first<UserRow>();
-        if (!userRow || !(await verifyPassword(password, userRow.password_hash))) {
+        if (!userRow) {
+          return errorJson('Invalid email or password.', 401);
+        }
+        if (userRow.password_hash === 'GOOGLE_OAUTH' || userRow.password_hash === 'EMAIL_OTP') {
+          return errorJson(
+            'This account uses Continue with Google or Email Code login. Use those options or Forgot Password to set a password.',
+            401
+          );
+        }
+        if (!(await verifyPassword(password, userRow.password_hash))) {
           return errorJson('Invalid email or password.', 401);
         }
 
@@ -738,6 +747,222 @@ export default {
         };
         const token = await signJwt(user, env.JWT_SECRET);
         return json({ token, user });
+      }
+
+      if (method === 'POST' && path === '/api/auth/google') {
+        const body = await readBody<{ idToken?: string }>(request);
+        const idToken = body?.idToken?.trim() ?? '';
+        if (!idToken) {
+          return errorJson('Google ID token is required.');
+        }
+
+        let tokenInfoRes: Response;
+        try {
+          tokenInfoRes = await fetch(
+            `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
+          );
+        } catch {
+          return errorJson('Unable to verify Google Sign-In right now. Try again shortly.', 502);
+        }
+
+        const info = (await tokenInfoRes.json().catch(() => null)) as {
+          email?: string;
+          email_verified?: string | boolean;
+          name?: string;
+          aud?: string;
+        } | null;
+
+        if (!tokenInfoRes.ok || !info || !info.email) {
+          return errorJson('Invalid or expired Google sign-in token.', 401);
+        }
+
+        const emailVerified = info.email_verified === true || info.email_verified === 'true';
+        if (!emailVerified) {
+          return errorJson('Your Google email address is not verified.', 403);
+        }
+
+        if (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_ID.trim().length > 0) {
+          const allowedAudiences = env.GOOGLE_CLIENT_ID.split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+          if (allowedAudiences.length > 0 && (!info.aud || !allowedAudiences.includes(info.aud))) {
+            return errorJson('Google token audience mismatch.', 401);
+          }
+        }
+
+        const email = info.email.trim().toLowerCase();
+        const derivedName = (info.name ?? '').trim() || email.split('@')[0] || 'Member';
+        let userRow = await env.DB.prepare("SELECT * FROM users WHERE email = ? AND password_hash != 'DELETED'")
+          .bind(email)
+          .first<UserRow>();
+
+        if (!userRow) {
+          const id = crypto.randomUUID();
+          const now = new Date().toISOString();
+          await env.DB.prepare(
+            "INSERT INTO users (id, name, email, password_hash, created_at) VALUES (?, ?, ?, 'GOOGLE_OAUTH', ?)"
+          )
+            .bind(id, derivedName, email, now)
+            .run();
+          const user: PublicUser = {
+            id,
+            name: derivedName,
+            email,
+            avatarData: null,
+            upiId: null,
+            whatsappPhone: null,
+          };
+          const token = await signJwt(user, env.JWT_SECRET);
+          return json({ token, user }, 201);
+        }
+
+        const user: PublicUser = {
+          id: userRow.id,
+          name: userRow.name,
+          email: userRow.email,
+          avatarData: userRow.avatar_data ?? null,
+          upiId: userRow.upi_id ?? null,
+          whatsappPhone: userRow.whatsapp_phone ?? null,
+        };
+        const token = await signJwt(user, env.JWT_SECRET);
+        return json({ token, user });
+      }
+
+      if (method === 'POST' && path === '/api/auth/email-otp/send') {
+        const body = await readBody<{ email?: string; name?: string }>(request);
+        const email = body?.email?.trim().toLowerCase() ?? '';
+        const nameHint = body?.name?.trim() ?? '';
+        if (!email.includes('@')) {
+          return errorJson('Please provide a valid email address.');
+        }
+
+        const existing = await env.DB.prepare("SELECT name FROM users WHERE email = ? AND password_hash != 'DELETED'")
+          .bind(email)
+          .first<{ name: string }>();
+
+        const now = new Date().toISOString();
+        const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+        const verificationId = crypto.randomUUID();
+        const otp = generateOtpCode();
+        const otpHash = await hashResetOtp(`login:${email}`, otp, env.JWT_SECRET);
+
+        await env.DB.batch([
+          env.DB.prepare(
+            'UPDATE signup_verifications SET used_at = ? WHERE email = ? AND used_at IS NULL'
+          ).bind(now, email),
+          env.DB.prepare(
+            'INSERT INTO signup_verifications (id, email, otp_hash, expires_at, attempts, used_at, created_at) VALUES (?, ?, ?, ?, 0, NULL, ?)'
+          ).bind(verificationId, email, otpHash, expiresAt, now),
+        ]);
+
+        const sent = await sendOtpEmail(env, {
+          toEmail: email,
+          userName: existing?.name || nameHint || 'there',
+          otp,
+          subject: 'Your XpenseSplit login code',
+          introText: 'Use this 6-digit code to sign in to XpenseSplit (no password needed):',
+          ignoreNote: 'If you did not request this login code, you can ignore this email.',
+        });
+        if (!sent.ok) {
+          await env.DB.prepare('DELETE FROM signup_verifications WHERE id = ?')
+            .bind(verificationId)
+            .run();
+          return errorJson(sent.error ?? 'Failed to send login code.', 502);
+        }
+
+        return json({
+          ok: true,
+          isExistingUser: Boolean(existing),
+          message: `A 6-digit login code has been sent to ${email}.`,
+        });
+      }
+
+      if (method === 'POST' && path === '/api/auth/email-otp/verify') {
+        const body = await readBody<{ email?: string; otp?: string; name?: string }>(request);
+        const email = body?.email?.trim().toLowerCase() ?? '';
+        const otp = body?.otp?.trim() ?? '';
+        const providedName = body?.name?.trim() ?? '';
+
+        if (!email.includes('@')) return errorJson('Please provide a valid email address.');
+        if (!/^\d{6}$/.test(otp)) return errorJson('Please enter the 6-digit code.');
+
+        const verifyRow = await env.DB.prepare(
+          `SELECT * FROM signup_verifications
+           WHERE email = ? AND used_at IS NULL
+           ORDER BY created_at DESC
+           LIMIT 1`
+        )
+          .bind(email)
+          .first<SignupVerificationRow>();
+
+        if (!verifyRow || new Date(verifyRow.expires_at).getTime() <= Date.now()) {
+          return errorJson('Invalid or expired login code. Please request a new code.', 400);
+        }
+        if (verifyRow.attempts >= 5) {
+          return errorJson('Too many invalid attempts. Please request a new code.', 429);
+        }
+
+        const validOtp = await verifyResetOtp(
+          `login:${email}`,
+          otp,
+          verifyRow.otp_hash,
+          env.JWT_SECRET
+        );
+        if (!validOtp) {
+          await env.DB.prepare('UPDATE signup_verifications SET attempts = attempts + 1 WHERE id = ?')
+            .bind(verifyRow.id)
+            .run();
+          return errorJson('Invalid or expired login code.', 400);
+        }
+
+        const now = new Date().toISOString();
+        const existing = await env.DB.prepare("SELECT * FROM users WHERE email = ? AND password_hash != 'DELETED'")
+          .bind(email)
+          .first<UserRow>();
+
+        if (existing) {
+          await env.DB.prepare('UPDATE signup_verifications SET used_at = ? WHERE id = ?')
+            .bind(now, verifyRow.id)
+            .run();
+          const user: PublicUser = {
+            id: existing.id,
+            name: existing.name,
+            email: existing.email,
+            avatarData: existing.avatar_data ?? null,
+            upiId: existing.upi_id ?? null,
+            whatsappPhone: existing.whatsapp_phone ?? null,
+          };
+          const token = await signJwt(user, env.JWT_SECRET);
+          return json({ token, user });
+        }
+
+        const fallbackName = email
+          .split('@')[0]
+          .replace(/[._-]+/g, ' ')
+          .replace(/\b\w/g, (c) => c.toUpperCase())
+          .trim();
+        const finalName = providedName.length >= 2 ? providedName : fallbackName || 'Member';
+        const id = crypto.randomUUID();
+        await env.DB.batch([
+          env.DB.prepare('UPDATE signup_verifications SET used_at = ? WHERE id = ?').bind(
+            now,
+            verifyRow.id
+          ),
+          env.DB.prepare(
+            "INSERT INTO users (id, name, email, password_hash, created_at) VALUES (?, ?, ?, 'EMAIL_OTP', ?)"
+          ).bind(id, finalName, email, now),
+        ]);
+
+        const user: PublicUser = {
+          id,
+          name: finalName,
+          email,
+          avatarData: null,
+          upiId: null,
+          whatsappPhone: null,
+        };
+        const token = await signJwt(user, env.JWT_SECRET);
+        return json({ token, user }, 201);
       }
 
       if (method === 'POST' && path === '/api/auth/forgot-password') {

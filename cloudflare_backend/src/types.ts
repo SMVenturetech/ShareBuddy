@@ -3,6 +3,7 @@ export interface Env {
   JWT_SECRET: string;
   RESEND_API_KEY?: string;
   RESEND_FROM?: string;
+  GOOGLE_CLIENT_ID?: string;
 }
 
 export interface PasswordResetRow {

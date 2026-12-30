@@ -576,6 +576,8 @@
               ${state.authError ? `<div class="error-box">${esc(state.authError)}</div>` : ''}
               <button class="btn-emerald" type="submit">${reg ? (state.signupCodeSent ? 'Verify & Create Account' : 'Send Verification Code') : 'Log In'}</button>
             </form>
+            <div style="text-align:center; font-size:10px; font-weight:700; letter-spacing:0.08em; color:var(--text-muted); margin-top:4px;">OR QUICK SIGN IN</div>
+            <button type="button" class="btn-outline" style="color:var(--emerald-700); border-color:var(--emerald-200);" onclick="openEmailOtpModal()">✉️ Sign in with 1-Time Email Code</button>
           </div>
           <div style="margin-top:auto; padding-top:24px; text-align:center; font-size:11px; font-weight:600; letter-spacing:0.12em; color:var(--text-muted);">
             A PRODUCT OF SMVENTURE
@@ -1144,6 +1146,27 @@
     function renderModal() {
       const m = state.modal;
       if (!m) return '';
+      if (m.type === 'emailOtpLogin') {
+        return `
+          <div class="sheet-backdrop">
+            <div class="sheet">
+              <div class="sheet-head"><strong>Sign in with Email Code</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
+              <div class="sheet-body stack-4">
+                <div style="font-size:12px; color:var(--text-secondary);">Works for Outlook, Yahoo, iCloud, work emails &amp; Gmail — no password required.</div>
+                <input class="field-input" id="mOtpEmail" type="email" placeholder="Email Address" value="${esc(m.email || '')}" ${m.sent ? 'disabled' : ''} />
+                ${!m.sent ? `<input class="field-input" id="mOtpName" placeholder="Your Name (if new user)" value="${esc(m.name || '')}" />` : ''}
+                ${m.sent ? `<input class="field-input" id="mOtpCode" maxlength="6" placeholder="6-Digit Login Code" />` : ''}
+                ${m.info ? `<div style="background:var(--emerald-50); color:var(--emerald-700); padding:10px 12px; border-radius:12px; font-size:12px; font-weight:600;">${esc(m.info)}</div>` : ''}
+                ${m.error ? `<div class="error-box">${esc(m.error)}</div>` : ''}
+                ${m.sent
+                  ? `<button class="btn-emerald" onclick="verifyEmailOtpLogin()">Verify &amp; Sign In</button>
+                     <button class="btn-outline" onclick="state.modal={type:'emailOtpLogin', email:state.modal.email, name:state.modal.name, sent:false}; render();">Change email</button>`
+                  : `<button class="btn-emerald" onclick="sendEmailOtpLogin()">Send 1-Time Code</button>`}
+              </div>
+            </div>
+          </div>
+        `;
+      }
       if (m.type === 'forgotPassword') {
         return `
           <div class="sheet-backdrop">
@@ -1638,6 +1661,50 @@
       a.download = `${d.group.name.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'xpensesplit'}_export.csv`;
       a.click();
       URL.revokeObjectURL(url);
+    };
+
+    window.openEmailOtpModal = () => {
+      const emailEl = document.getElementById('authEmail');
+      state.modal = { type: 'emailOtpLogin', email: emailEl ? emailEl.value.trim() : '', name: '', sent: false, error: '', info: '' };
+      render();
+    };
+
+    window.sendEmailOtpLogin = async () => {
+      const email = (document.getElementById('mOtpEmail')?.value || state.modal.email || '').trim();
+      const name = (document.getElementById('mOtpName')?.value || '').trim();
+      try {
+        const res = await api('/api/auth/email-otp/send', {
+          method: 'POST',
+          body: JSON.stringify({ email, name })
+        });
+        state.modal = { type: 'emailOtpLogin', email, name, sent: true, info: res.message, error: '' };
+        render();
+      } catch (e) {
+        state.modal = { ...state.modal, email, name, error: e.message, info: '' };
+        render();
+      }
+    };
+
+    window.verifyEmailOtpLogin = async () => {
+      const email = state.modal.email || '';
+      const name = state.modal.name || '';
+      const otp = (document.getElementById('mOtpCode')?.value || '').trim();
+      try {
+        const res = await api('/api/auth/email-otp/verify', {
+          method: 'POST',
+          body: JSON.stringify({ email, otp, name })
+        });
+        state.token = res.token;
+        state.user = res.user;
+        localStorage.setItem(TOKEN_KEY, res.token);
+        localStorage.setItem(USER_KEY, JSON.stringify(res.user));
+        state.modal = null;
+        await loadDashboard();
+        showToast('Signed in!');
+      } catch (e) {
+        state.modal = { ...state.modal, error: e.message };
+        render();
+      }
     };
 
     window.openForgotModal = () => {
