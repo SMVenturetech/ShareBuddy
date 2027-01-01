@@ -445,17 +445,56 @@ class GroupAvatar extends StatelessWidget {
   }
 }
 
-String formatRelativeDate(String rawDate) {
-  if (rawDate.isEmpty) return '';
-  final parsed = DateTime.tryParse(rawDate);
+String formatRelativeDate(String rawDate, {DateTime? nowOverride}) {
+  final trimmed = rawDate.trim();
+  if (trimmed.isEmpty) return '';
+  final parsed = DateTime.tryParse(trimmed);
   if (parsed == null) return rawDate;
-  final now = DateTime.now();
-  final diff = now.difference(parsed.toLocal());
-  if (diff.inHours < 1) return 'Just now';
+  final now = nowOverride ?? DateTime.now();
+
+  final isDateOnly = RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(trimmed);
+  if (isDateOnly) {
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(parsed.year, parsed.month, parsed.day);
+    final dayDiff = today.difference(target).inDays;
+    if (dayDiff <= 0) return 'Today';
+    if (dayDiff == 1) return 'Yesterday';
+    if (dayDiff < 7) return '${dayDiff}d ago';
+    return DateFormat('MMM d').format(target);
+  }
+
+  final local = parsed.toLocal();
+  final diff = now.difference(local);
+  if (diff.isNegative || diff.inMinutes < 1) return 'Just now';
+  if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
   if (diff.inHours < 24) return '${diff.inHours}h ago';
-  if (diff.inDays == 1) return 'Yesterday';
-  if (diff.inDays < 7) return '${diff.inDays}d ago';
-  return DateFormat('MMM d').format(parsed.toLocal());
+  final today = DateTime(now.year, now.month, now.day);
+  final target = DateTime(local.year, local.month, local.day);
+  final dayDiff = today.difference(target).inDays;
+  if (dayDiff <= 1) return 'Yesterday';
+  if (dayDiff < 7) return '${dayDiff}d ago';
+  return DateFormat('MMM d').format(local);
+}
+
+String formatExpenseRelativeTime(
+  String expenseDate,
+  String createdAt, {
+  DateTime? nowOverride,
+}) {
+  if (createdAt.trim().isNotEmpty) {
+    final createdParsed = DateTime.tryParse(createdAt.trim())?.toLocal();
+    if (createdParsed != null) {
+      final createdYmd =
+          '${createdParsed.year.toString().padLeft(4, '0')}-${createdParsed.month.toString().padLeft(2, '0')}-${createdParsed.day.toString().padLeft(2, '0')}';
+      if (expenseDate.trim().isEmpty || expenseDate.trim() == createdYmd) {
+        return formatRelativeDate(createdAt, nowOverride: nowOverride);
+      }
+    }
+  }
+  return formatRelativeDate(
+    expenseDate.isNotEmpty ? expenseDate : createdAt,
+    nowOverride: nowOverride,
+  );
 }
 
 String formatMonthLabel(String rawDate) {

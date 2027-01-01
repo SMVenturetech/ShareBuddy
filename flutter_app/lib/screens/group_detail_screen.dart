@@ -2708,7 +2708,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
       child: Column(
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
               color: colors.cardAlt,
               borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
@@ -2716,7 +2716,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
             child: Row(
               children: [
                 SizedBox(
-                  width: 58,
+                  width: 56,
                   child: headerCell('DATE', ExpenseSortField.date),
                 ),
                 Expanded(
@@ -2724,11 +2724,11 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                   child: headerCell('DESCRIPTION', ExpenseSortField.description),
                 ),
                 SizedBox(
-                  width: 68,
+                  width: 78,
                   child: headerCell('TYPE', ExpenseSortField.type),
                 ),
                 SizedBox(
-                  width: 78,
+                  width: 74,
                   child: headerCell('AMOUNT', ExpenseSortField.amount, align: TextAlign.right),
                 ),
               ],
@@ -2744,19 +2744,17 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                   .where((s) => s.userId == currentUserId)
                   .fold<int>(0, (a, b) => a + b.shareCents);
               final net = (exp.paidBy == currentUserId ? exp.amountCents : 0) - myShare;
-              final dateStr = formatRelativeDate(
-                exp.expenseDate.isNotEmpty ? exp.expenseDate : exp.createdAt,
-              );
+              final dateStr = formatExpenseRelativeTime(exp.expenseDate, exp.createdAt);
               return InkWell(
                 onTap: () => _openExpenseDetailSheet(detail, exp, currentUserId, currency),
                 onLongPress:
                     detail.group.isCompleted ? null : () => _deleteExpense(detail, exp),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
                   child: Row(
                     children: [
                       SizedBox(
-                        width: 58,
+                        width: 56,
                         child: Text(
                           dateStr,
                           maxLines: 1,
@@ -2789,7 +2787,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                         ),
                       ),
                       SizedBox(
-                        width: 68,
+                        width: 78,
                         child: Align(
                           alignment: Alignment.centerLeft,
                           child: Container(
@@ -2813,7 +2811,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                         ),
                       ),
                       SizedBox(
-                        width: 78,
+                        width: 74,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
@@ -2901,7 +2899,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '${exp.paidByName} paid ${formatCents(exp.amountCents, currency: currency)} • ${formatRelativeDate(exp.expenseDate)}',
+                    '${exp.paidByName} paid ${formatCents(exp.amountCents, currency: currency)} • ${formatExpenseRelativeTime(exp.expenseDate, exp.createdAt)}',
                     style: TextStyle(fontSize: 12, color: colors.textMuted),
                   ),
                   if (splitSummary.isNotEmpty) ...[

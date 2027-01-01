@@ -334,4 +334,16 @@ void main() {
       ['e1', 'e3', 'e2'],
     );
   });
+
+  test('formatRelativeDate handles date-only YYYY-MM-DD without fake hours and uses createdAt time', () {
+    final now = DateTime(2027, 1, 1, 21, 5);
+    expect(formatRelativeDate('2027-01-01', nowOverride: now), 'Today');
+    expect(formatRelativeDate('2026-12-31', nowOverride: now), 'Yesterday');
+
+    final justNowIso = DateTime(2027, 1, 1, 21, 4, 40).toUtc().toIso8601String();
+    expect(
+      formatExpenseRelativeTime('2027-01-01', justNowIso, nowOverride: now),
+      'Just now',
+    );
+  });
 }
