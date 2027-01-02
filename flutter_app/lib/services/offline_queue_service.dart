@@ -12,7 +12,10 @@ class QueuedExpenseMutation {
   final int amountCents;
   final String paidBy;
   final String paidByName;
+  final List<Map<String, dynamic>>? payers;
   final String splitType;
+  final int adjustmentCents;
+  final List<Map<String, dynamic>>? items;
   final String category;
   final String expenseDate;
   final List<Map<String, dynamic>> splits;
@@ -28,7 +31,10 @@ class QueuedExpenseMutation {
     required this.amountCents,
     required this.paidBy,
     required this.paidByName,
+    this.payers,
     required this.splitType,
+    this.adjustmentCents = 0,
+    this.items,
     required this.category,
     required this.expenseDate,
     required this.splits,
@@ -46,7 +52,14 @@ class QueuedExpenseMutation {
       amountCents: (json['amountCents'] as num).toInt(),
       paidBy: json['paidBy'] as String,
       paidByName: (json['paidByName'] as String?) ?? 'Member',
+      payers: (json['payers'] as List<dynamic>?)
+          ?.map((e) => Map<String, dynamic>.from(e as Map))
+          .toList(),
       splitType: (json['splitType'] as String?) ?? 'equal',
+      adjustmentCents: (json['adjustmentCents'] as num?)?.toInt() ?? 0,
+      items: (json['items'] as List<dynamic>?)
+          ?.map((e) => Map<String, dynamic>.from(e as Map))
+          .toList(),
       category: (json['category'] as String?) ?? 'Other',
       expenseDate: (json['expenseDate'] as String?) ?? '',
       splits: (json['splits'] as List<dynamic>? ?? [])
@@ -68,7 +81,10 @@ class QueuedExpenseMutation {
         'amountCents': amountCents,
         'paidBy': paidBy,
         'paidByName': paidByName,
+        if (payers != null) 'payers': payers,
         'splitType': splitType,
+        if (adjustmentCents != 0) 'adjustmentCents': adjustmentCents,
+        if (items != null) 'items': items,
         'category': category,
         'expenseDate': expenseDate,
         'splits': splits,
@@ -84,7 +100,20 @@ class QueuedExpenseMutation {
       amountCents: amountCents,
       paidBy: paidBy,
       paidByName: paidByName,
+      payers: (payers ?? [])
+          .map(
+            (p) => ExpensePayerItem(
+              userId: (p['userId'] as String?) ?? '',
+              userName: memberNames[p['userId']] ?? 'Member',
+              paidCents: (p['paidCents'] as num?)?.toInt() ?? 0,
+            ),
+          )
+          .toList(),
       splitType: splitType,
+      adjustmentCents: adjustmentCents,
+      items: (items ?? [])
+          .map((it) => ExpenseLineItem.fromJson(it))
+          .toList(),
       category: category,
       expenseDate: expenseDate,
       createdAt: createdAt,
@@ -158,7 +187,10 @@ class OfflineQueueService {
           description: item.description,
           amountCents: item.amountCents,
           paidBy: item.paidBy,
+          payers: item.payers,
           splitType: item.splitType,
+          adjustmentCents: item.adjustmentCents,
+          items: item.items,
           category: item.category,
           expenseDate: item.expenseDate,
           splits: item.splits,

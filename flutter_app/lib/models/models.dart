@@ -173,6 +173,60 @@ class ExpenseSplitItem {
   }
 }
 
+class ExpensePayerItem {
+  final String userId;
+  final String userName;
+  final int paidCents;
+
+  const ExpensePayerItem({
+    required this.userId,
+    required this.userName,
+    required this.paidCents,
+  });
+
+  factory ExpensePayerItem.fromJson(Map<String, dynamic> json) {
+    return ExpensePayerItem(
+      userId: json['userId'] as String,
+      userName: (json['userName'] as String?) ?? 'Member',
+      paidCents: (json['paidCents'] as num).toInt(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'userId': userId,
+        'userName': userName,
+        'paidCents': paidCents,
+      };
+}
+
+class ExpenseLineItem {
+  final String name;
+  final int amountCents;
+  final List<String> sharedBy;
+
+  const ExpenseLineItem({
+    required this.name,
+    required this.amountCents,
+    required this.sharedBy,
+  });
+
+  factory ExpenseLineItem.fromJson(Map<String, dynamic> json) {
+    return ExpenseLineItem(
+      name: (json['name'] as String?) ?? 'Item',
+      amountCents: (json['amountCents'] as num).toInt(),
+      sharedBy: (json['sharedBy'] as List<dynamic>? ?? [])
+          .map((e) => e.toString())
+          .toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'amountCents': amountCents,
+        'sharedBy': sharedBy,
+      };
+}
+
 class ExpenseItem {
   final String id;
   final String groupId;
@@ -180,7 +234,10 @@ class ExpenseItem {
   final int amountCents;
   final String paidBy;
   final String paidByName;
+  final List<ExpensePayerItem> payers;
   final String splitType;
+  final int adjustmentCents;
+  final List<ExpenseLineItem> items;
   final String category;
   final String expenseDate;
   final String createdAt;
@@ -195,7 +252,10 @@ class ExpenseItem {
     required this.amountCents,
     required this.paidBy,
     required this.paidByName,
+    this.payers = const [],
     required this.splitType,
+    this.adjustmentCents = 0,
+    this.items = const [],
     required this.category,
     required this.expenseDate,
     required this.createdAt,
@@ -204,8 +264,25 @@ class ExpenseItem {
     required this.splits,
   });
 
+  bool get isMultiPayer => payers.length > 1;
+  bool get isItemized => splitType == 'items' || items.isNotEmpty;
+
+  int paidCentsFor(String? userId) {
+    if (userId == null || userId.isEmpty) return 0;
+    if (payers.isNotEmpty) {
+      var sum = 0;
+      for (final p in payers) {
+        if (p.userId == userId) sum += p.paidCents;
+      }
+      return sum;
+    }
+    return paidBy == userId ? amountCents : 0;
+  }
+
   factory ExpenseItem.fromJson(Map<String, dynamic> json) {
     final rawSplits = (json['splits'] as List<dynamic>? ?? []);
+    final rawPayers = (json['payers'] as List<dynamic>? ?? []);
+    final rawItems = (json['items'] as List<dynamic>? ?? []);
     return ExpenseItem(
       id: json['id'] as String,
       groupId: json['groupId'] as String,
@@ -213,7 +290,14 @@ class ExpenseItem {
       amountCents: (json['amountCents'] as num).toInt(),
       paidBy: json['paidBy'] as String,
       paidByName: (json['paidByName'] as String?) ?? 'Unknown',
+      payers: rawPayers
+          .map((e) => ExpensePayerItem.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(),
       splitType: (json['splitType'] as String?) ?? 'equal',
+      adjustmentCents: (json['adjustmentCents'] as num?)?.toInt() ?? 0,
+      items: rawItems
+          .map((e) => ExpenseLineItem.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(),
       category: (json['category'] as String?) ?? 'Other',
       expenseDate: (json['expenseDate'] as String?) ?? '',
       createdAt: (json['createdAt'] as String?) ?? '',

@@ -114,3 +114,78 @@ Map<String, int> calculatePercentageSplits(
   }
   return result;
 }
+
+/// Splits line [items] across each item's `sharedBy` participants and allocates
+/// [adjustmentCents] (positive for tax/tip, negative for discount) proportionally
+/// to each participant's item subtotal using largest-remainder rounding.
+Map<String, int> calculateItemizedSplits(
+  List<ExpenseLineItem> items, {
+  int adjustmentCents = 0,
+}) {
+  final subtotalByUser = <String, int>{};
+  var itemsSubtotal = 0;
+
+  for (final item in items) {
+    if (item.amountCents <= 0) continue;
+    final uniqueUsers = <String>[];
+    final seen = <String>{};
+    for (final uid in item.sharedBy) {
+      if (uid.isNotEmpty && seen.add(uid)) {
+        uniqueUsers.add(uid);
+      }
+    }
+    if (uniqueUsers.isEmpty) continue;
+    itemsSubtotal += item.amountCents;
+    final perItem = calculateEqualSplits(item.amountCents, uniqueUsers);
+    for (final entry in perItem.entries) {
+      subtotalByUser[entry.key] = (subtotalByUser[entry.key] ?? 0) + entry.value;
+    }
+  }
+
+  final finalByUser = Map<String, int>.from(subtotalByUser);
+  if (adjustmentCents != 0 && itemsSubtotal > 0) {
+    final entries = subtotalByUser.entries
+        .where((e) => e.value > 0)
+        .map((e) {
+          final exact = (adjustmentCents * e.value) / itemsSubtotal;
+          final baseAdj = exact.truncate();
+          return (
+            userId: e.key,
+            sub: e.value,
+            adj: baseAdj,
+            frac: (exact - baseAdj).abs(),
+          );
+        })
+        .toList();
+
+    var adjSum = 0;
+    for (final e in entries) {
+      adjSum += e.adj;
+    }
+    var remaining = adjustmentCents - adjSum;
+    final mutableAdj = {for (final e in entries) e.userId: e.adj};
+    final subMap = {for (final e in entries) e.userId: e.sub};
+    final sorted = List.of(entries)..sort((a, b) => b.frac.compareTo(a.frac));
+    final step = remaining > 0 ? 1 : -1;
+    var idx = 0;
+    var guard = 0;
+    while (remaining != 0 && sorted.isNotEmpty && guard < sorted.length * 4) {
+      final target = sorted[idx % sorted.length];
+      final curTotal = (subMap[target.userId] ?? 0) + (mutableAdj[target.userId] ?? 0);
+      if (step > 0 || curTotal > 0) {
+        mutableAdj[target.userId] = (mutableAdj[target.userId] ?? 0) + step;
+        remaining -= step;
+      }
+      idx++;
+      guard++;
+    }
+
+    for (final e in entries) {
+      final total = e.sub + (mutableAdj[e.userId] ?? 0);
+      finalByUser[e.userId] = total < 0 ? 0 : total;
+    }
+  }
+
+  finalByUser.removeWhere((_, v) => v <= 0);
+  return finalByUser;
+}

@@ -38,7 +38,7 @@ String buildGroupCsv(GroupDetail detail) {
       _centsToDecimal(exp.amountCents),
       currency,
       ...members.map((m) {
-        final paid = exp.paidBy == m.id ? exp.amountCents : 0;
+        final paid = exp.paidCentsFor(m.id);
         final share = splitMap[m.id] ?? 0;
         return _centsToDecimal(paid - share);
       }),

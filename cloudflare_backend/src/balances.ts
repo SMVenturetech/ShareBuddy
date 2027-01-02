@@ -1,4 +1,5 @@
 import {
+  ExpensePayerRow,
   ExpenseRow,
   ExpenseSplitRow,
   MemberBalance,
@@ -16,15 +17,30 @@ export function computeMemberBalances(
   members: PublicUser[],
   expenses: ExpenseRow[],
   splits: ExpenseSplitRow[],
-  settlements: SettlementRow[]
+  settlements: SettlementRow[],
+  expensePayers: ExpensePayerRow[] = []
 ): MemberBalance[] {
   const netByUser = new Map<string, number>();
   for (const m of members) {
     netByUser.set(m.id, 0);
   }
 
+  const payersByExpense = new Map<string, ExpensePayerRow[]>();
+  for (const p of expensePayers) {
+    const list = payersByExpense.get(p.expense_id) ?? [];
+    list.push(p);
+    payersByExpense.set(p.expense_id, list);
+  }
+
   for (const exp of expenses) {
-    netByUser.set(exp.paid_by, (netByUser.get(exp.paid_by) ?? 0) + exp.amount_cents);
+    const ep = payersByExpense.get(exp.id);
+    if (ep && ep.length > 0) {
+      for (const p of ep) {
+        netByUser.set(p.user_id, (netByUser.get(p.user_id) ?? 0) + p.paid_cents);
+      }
+    } else {
+      netByUser.set(exp.paid_by, (netByUser.get(exp.paid_by) ?? 0) + exp.amount_cents);
+    }
   }
 
   for (const sp of splits) {

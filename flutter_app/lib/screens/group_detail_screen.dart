@@ -937,8 +937,13 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
       lines.add('*Recent Bills:*');
       for (final e in detail.expenses.take(12)) {
         final dateTag = e.expenseDate.isNotEmpty ? '${e.expenseDate} • ' : '';
+        final paidLabel = e.isMultiPayer
+            ? e.payers
+                .map((p) => '${p.userName} ${formatCents(p.paidCents, currency: currency)}')
+                .join(' + ')
+            : e.paidByName;
         lines.add(
-          '• $dateTag${e.description}: ${formatCents(e.amountCents, currency: currency)} (Paid by ${e.paidByName})',
+          '• $dateTag${e.description}: ${formatCents(e.amountCents, currency: currency)} (Paid by $paidLabel)',
         );
       }
       if (detail.expenses.length > 12) {
@@ -1075,10 +1080,22 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
   ) async {
     final payer = detail.members.where((m) => m.id == exp.paidBy).firstOrNull;
     final splitMap = {for (final s in exp.splits) s.userId: s.shareCents};
+    final paidByLine = exp.isMultiPayer
+        ? 'Paid by: ${exp.payers.map((p) => '${p.userName} (${formatCents(p.paidCents, currency: currency)})').join(' + ')}'
+        : 'Paid by: ${exp.paidByName}${(payer?.upiId ?? '').isNotEmpty ? ' (UPI: ${payer!.upiId})' : ''}';
     final lines = <String>[
       '*${exp.description}* (${formatCents(exp.amountCents, currency: currency)})',
       'Group: ${detail.group.name}',
-      'Paid by: ${exp.paidByName}${(payer?.upiId ?? '').isNotEmpty ? ' (UPI: ${payer!.upiId})' : ''}',
+      paidByLine,
+      if (exp.items.isNotEmpty) ...[
+        '',
+        'Items:',
+        ...exp.items.map(
+          (it) => '• ${it.name}: ${formatCents(it.amountCents, currency: currency)}',
+        ),
+        if (exp.adjustmentCents != 0)
+          '• ${exp.adjustmentCents > 0 ? 'Tax / Tip' : 'Discount'}: ${exp.adjustmentCents > 0 ? '+' : '-'}${formatCents(exp.adjustmentCents.abs(), currency: currency)}',
+      ],
       '',
       'Split breakdown:',
       ...exp.splits.where((s) => s.shareCents > 0).map(
@@ -2312,9 +2329,14 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
       return '${includedIds.length} included';
     }
     final excluded = detail.members.where((m) => !includedIds.contains(m.id)).toList();
-    final methodLabel = exp.splitType == 'exact'
-        ? 'Exact'
-        : (exp.splitType == 'percentage' ? 'Percentage' : 'Equally');
+    final methodLabel = exp.splitType == 'items'
+        ? 'Itemized'
+        : (exp.splitType == 'exact'
+            ? 'Exact'
+            : (exp.splitType == 'percentage' ? 'Percentage' : 'Equally'));
+    if (exp.splitType == 'items' && exp.items.isNotEmpty) {
+      return 'Itemized (${exp.items.length} items • ${includedIds.length}/$totalMembers)';
+    }
     if (excluded.isEmpty) {
       return 'Split $methodLabel (${includedIds.length}/$totalMembers)';
     }
@@ -2332,10 +2354,14 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
   ) async {
     final cat = categoryVisualFor(exp.category);
     final splitMap = {for (final s in exp.splits) s.userId: s.shareCents};
+    final payerMap = {for (final p in exp.payers) p.userId: p.paidCents};
+    final memberNameMap = {for (final m in detail.members) m.id: m.shortName};
     final includedCount = splitMap.values.where((c) => c > 0).length;
-    final splitTypeLabel = exp.splitType == 'exact'
-        ? 'Exact Amounts'
-        : (exp.splitType == 'percentage' ? 'Percentages' : 'Equal Split');
+    final splitTypeLabel = exp.splitType == 'items'
+        ? 'Itemized Split'
+        : (exp.splitType == 'exact'
+            ? 'Exact Amounts'
+            : (exp.splitType == 'percentage' ? 'Percentages' : 'Equal Split'));
     final isCompleted = detail.group.isCompleted;
 
     await showModalBottomSheet<void>(
@@ -2407,30 +2433,63 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'PAID BY ${exp.paidByName.toUpperCase()}',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.7,
-                              color: colors.textMuted,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              exp.isMultiPayer
+                                  ? 'PAID BY ${exp.payers.length} PEOPLE'
+                                  : 'PAID BY ${exp.paidByName.toUpperCase()}',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.7,
+                                color: colors.textMuted,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            formatCents(exp.amountCents, currency: currency),
-                            style: TextStyle(
-                              fontSize: 24,
-                              fontWeight: FontWeight.w800,
-                              color: colors.textPrimary,
+                            const SizedBox(height: 4),
+                            Text(
+                              formatCents(exp.amountCents, currency: currency),
+                              style: TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.w800,
+                                color: colors.textPrimary,
+                              ),
                             ),
-                          ),
-                        ],
+                            if (exp.isMultiPayer) ...[
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: [
+                                  for (final p in exp.payers)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: colors.card,
+                                        borderRadius: BorderRadius.circular(999),
+                                        border: Border.all(color: colors.border),
+                                      ),
+                                      child: Text(
+                                        '${p.userId == currentUserId ? 'You' : (memberNameMap[p.userId] ?? p.userName)}: ${formatCents(p.paidCents, currency: currency)}',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: colors.textSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                         decoration: BoxDecoration(
@@ -2450,6 +2509,112 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                     ],
                   ),
                 ),
+                if (exp.items.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    'ITEMS (${exp.items.length})',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.7,
+                      color: colors.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: colors.card,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: colors.border),
+                    ),
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < exp.items.length; i++) ...[
+                          if (i > 0) Divider(height: 1, color: colors.divider),
+                          Builder(builder: (_) {
+                            final item = exp.items[i];
+                            final sharedLabel = item.sharedBy.length == detail.members.length
+                                ? 'Everyone'
+                                : item.sharedBy
+                                    .map((uid) => uid == currentUserId
+                                        ? 'You'
+                                        : (memberNameMap[uid] ?? 'Member'))
+                                    .join(', ');
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          item.name,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: colors.textPrimary,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          sharedLabel,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: colors.textMuted,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Text(
+                                    formatCents(item.amountCents, currency: currency),
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: colors.textPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }),
+                        ],
+                        if (exp.adjustmentCents != 0) ...[
+                          Divider(height: 1, color: colors.divider),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  exp.adjustmentCents > 0
+                                      ? 'Tax / Tip (proportional)'
+                                      : 'Discount (proportional)',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: colors.textSecondary,
+                                  ),
+                                ),
+                                Text(
+                                  '${exp.adjustmentCents > 0 ? '+' : '-'}${formatCents(exp.adjustmentCents.abs(), currency: currency)}',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: exp.adjustmentCents > 0
+                                        ? colors.textPrimary
+                                        : AppPalette.emerald600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 Text(
                   detail.group.isCircle
@@ -2482,8 +2647,11 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                               builder: (_) {
                                 final member = displayMembers[i];
                                 final share = splitMap[member.id] ?? 0;
+                                final paidByMember = exp.isMultiPayer
+                                    ? (payerMap[member.id] ?? 0)
+                                    : (member.id == exp.paidBy ? exp.amountCents : 0);
                                 final isExcluded = share <= 0;
-                                final isPayer = member.id == exp.paidBy;
+                                final isPayer = paidByMember > 0;
                                 return Padding(
                                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                                   child: Row(
@@ -2528,7 +2696,9 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                                                   borderRadius: BorderRadius.circular(999),
                                                 ),
                                                 child: Text(
-                                                  'Payer',
+                                                  exp.isMultiPayer
+                                                      ? 'Paid ${formatCents(paidByMember, currency: currency)}'
+                                                      : 'Payer',
                                                   style: TextStyle(
                                                     fontSize: 10,
                                                     fontWeight: FontWeight.w700,
@@ -2743,7 +2913,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
               final myShare = exp.splits
                   .where((s) => s.userId == currentUserId)
                   .fold<int>(0, (a, b) => a + b.shareCents);
-              final net = (exp.paidBy == currentUserId ? exp.amountCents : 0) - myShare;
+              final net = exp.paidCentsFor(currentUserId) - myShare;
               final dateStr = formatExpenseRelativeTime(exp.expenseDate, exp.createdAt);
               return InkWell(
                 onTap: () => _openExpenseDetailSheet(detail, exp, currentUserId, currency),
@@ -2860,8 +3030,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
     final myShare = exp.splits
         .where((s) => s.userId == currentUserId)
         .fold<int>(0, (a, b) => a + b.shareCents);
-    final iPaid = exp.paidBy == currentUserId;
-    final netForExpense = (iPaid ? exp.amountCents : 0) - myShare;
+    final netForExpense = exp.paidCentsFor(currentUserId) - myShare;
     final splitSummary = _splitSummaryText(detail, exp);
     final colors = AppColors.of(context);
 

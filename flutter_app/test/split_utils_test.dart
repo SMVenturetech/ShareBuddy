@@ -346,4 +346,82 @@ void main() {
       'Just now',
     );
   });
+
+  test('calculateItemizedSplits splits per item and distributes tax/discount proportionally', () {
+    final items = [
+      const ExpenseLineItem(name: 'Starters', amountCents: 60000, sharedBy: ['u1', 'u2', 'u3']),
+      const ExpenseLineItem(name: 'Drinks', amountCents: 80000, sharedBy: ['u1', 'u2']),
+      const ExpenseLineItem(name: 'Dessert', amountCents: 20000, sharedBy: ['u3']),
+    ];
+    // Subtotals: u1 = 20000+40000=60000, u2 = 60000, u3 = 20000+20000=40000 (total 160000)
+    // +10% tax (16000): u1 +6000 = 66000, u2 +6000 = 66000, u3 +4000 = 44000
+    final withTax = calculateItemizedSplits(items, adjustmentCents: 16000);
+    expect(withTax['u1'], 66000);
+    expect(withTax['u2'], 66000);
+    expect(withTax['u3'], 44000);
+    expect(withTax.values.reduce((a, b) => a + b), 176000);
+
+    // Discount with odd remainder (-3333 cents): total must equal 160000 - 3333 = 156667
+    final withDiscount = calculateItemizedSplits(items, adjustmentCents: -3333);
+    expect(withDiscount.values.reduce((a, b) => a + b), 156667);
+  });
+
+  test('ExpenseItem parses multi-payer & itemized fields and CSV reflects multi-payer net', () {
+    final exp = ExpenseItem.fromJson({
+      'id': 'e_multi',
+      'groupId': 'g1',
+      'description': 'Team Dinner',
+      'amountCents': 300000,
+      'paidBy': 'u1',
+      'paidByName': 'Sanoj + 1',
+      'payers': [
+        {'userId': 'u1', 'userName': 'Sanoj', 'paidCents': 200000},
+        {'userId': 'u2', 'userName': 'Ranjit', 'paidCents': 100000},
+      ],
+      'splitType': 'items',
+      'adjustmentCents': 0,
+      'items': [
+        {'name': 'Pizza', 'amountCents': 200000, 'sharedBy': ['u1', 'u2']},
+        {'name': 'Mocktail', 'amountCents': 100000, 'sharedBy': ['u2']},
+      ],
+      'category': 'Food',
+      'expenseDate': '2027-01-02',
+      'createdAt': '2027-01-02T12:00:00Z',
+      'splits': [
+        {'userId': 'u1', 'userName': 'Sanoj', 'shareCents': 100000},
+        {'userId': 'u2', 'userName': 'Ranjit', 'shareCents': 200000},
+      ],
+    });
+    expect(exp.isMultiPayer, isTrue);
+    expect(exp.isItemized, isTrue);
+    expect(exp.paidCentsFor('u1'), 200000);
+    expect(exp.paidCentsFor('u2'), 100000);
+    expect(exp.items.length, 2);
+
+    final detail = GroupDetail(
+      group: GroupSummary(
+        id: 'g1',
+        name: 'Trip',
+        currency: 'INR',
+        inviteCode: 'ABC123',
+        createdBy: 'u1',
+        createdAt: '2027-01-01T00:00:00Z',
+        memberCount: 2,
+        myNetCents: 100000,
+      ),
+      members: const [
+        AppUser(id: 'u1', name: 'Sanoj', email: 's@example.com'),
+        AppUser(id: 'u2', name: 'Ranjit', email: 'r@example.com'),
+      ],
+      expenses: [exp],
+      settlements: const [],
+      balances: const [
+        MemberBalance(userId: 'u1', name: 'Sanoj', email: 's@example.com', netCents: 100000),
+        MemberBalance(userId: 'u2', name: 'Ranjit', email: 'r@example.com', netCents: -100000),
+      ],
+      simplifiedDebts: const [],
+    );
+    final csv = buildGroupCsv(detail);
+    expect(csv, contains('2027-01-02,Team Dinner,Food,3000.00,INR,1000.00,-1000.00'));
+  });
 }

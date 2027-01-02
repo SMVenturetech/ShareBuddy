@@ -46,11 +46,29 @@ CREATE TABLE IF NOT EXISTS expenses (
   amount_cents INTEGER NOT NULL,
   paid_by TEXT NOT NULL REFERENCES users(id),
   split_type TEXT NOT NULL CHECK(split_type IN ('equal', 'exact', 'percentage')),
+  split_mode TEXT,
+  adjustment_cents INTEGER NOT NULL DEFAULT 0,
   category TEXT NOT NULL DEFAULT 'general',
   created_by TEXT NOT NULL REFERENCES users(id),
   expense_date TEXT NOT NULL,
   client_mutation_id TEXT,
   created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS expense_payers (
+  id TEXT PRIMARY KEY,
+  expense_id TEXT NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  paid_cents INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS expense_items (
+  id TEXT PRIMARY KEY,
+  expense_id TEXT NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL,
+  shared_by_json TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS expense_splits (
@@ -75,6 +93,8 @@ CREATE TABLE IF NOT EXISTS settlements (
 
 CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members(user_id);
 CREATE INDEX IF NOT EXISTS idx_expenses_group ON expenses(group_id);
+CREATE INDEX IF NOT EXISTS idx_expense_payers_expense ON expense_payers(expense_id);
+CREATE INDEX IF NOT EXISTS idx_expense_items_expense ON expense_items(expense_id);
 CREATE INDEX IF NOT EXISTS idx_expense_splits_expense ON expense_splits(expense_id);
 CREATE INDEX IF NOT EXISTS idx_settlements_group ON settlements(group_id);
 

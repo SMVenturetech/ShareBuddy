@@ -150,6 +150,7 @@
       display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
     }
     .pill-tabs.three { grid-template-columns: repeat(3, 1fr); }
+    .pill-tabs.four { grid-template-columns: repeat(4, 1fr); }
     .pill-tab {
       border: none; background: transparent; padding: 9px; border-radius: 10px;
       font-size: 12px; font-weight: 700; color: var(--text-secondary); cursor: pointer;
@@ -263,10 +264,54 @@
       const inc = new Set((exp.splits || []).filter(s => s.shareCents > 0).map(s => s.userId));
       if (groupType === 'circle') return `${inc.size} included`;
       const excl = members.filter(m => !inc.has(m.id));
-      const mode = exp.splitType === 'exact' ? 'Exact' : (exp.splitType === 'percentage' ? 'Percentage' : 'Equally');
+      if (exp.splitType === 'items' && (exp.items || []).length > 0) {
+        return `Itemized (${exp.items.length} items • ${inc.size}/${members.length})`;
+      }
+      const mode = exp.splitType === 'items' ? 'Itemized' : (exp.splitType === 'exact' ? 'Exact' : (exp.splitType === 'percentage' ? 'Percentage' : 'Equally'));
       if (excl.length === 0) return `Split ${mode} (${inc.size}/${members.length})`;
       const names = excl.length <= 2 ? excl.map(m => m.name.split(' ')[0]).join(', ') : `${excl[0].name.split(' ')[0]} +${excl.length - 1}`;
       return `Split among ${inc.size}/${members.length} • Excl. ${names}`;
+    }
+
+    function computeWebItemizedSplits(items, adjustmentCents) {
+      const subMap = new Map();
+      let itemsSubtotal = 0;
+      for (const it of (items || [])) {
+        const cents = Math.round((parseFloat(it.amount || '0') || 0) * 100);
+        const shared = Array.from(new Set(it.sharedBy || []));
+        if (cents <= 0 || shared.length === 0) continue;
+        itemsSubtotal += cents;
+        const base = Math.floor(cents / shared.length);
+        let rem = cents % shared.length;
+        for (const uid of shared) {
+          const share = base + (rem > 0 ? 1 : 0);
+          if (rem > 0) rem--;
+          subMap.set(uid, (subMap.get(uid) || 0) + share);
+        }
+      }
+      const finalMap = new Map(subMap);
+      if (adjustmentCents !== 0 && itemsSubtotal > 0) {
+        const entries = Array.from(subMap.entries())
+          .filter(([, sub]) => sub > 0)
+          .map(([uid, sub]) => {
+            const exact = (adjustmentCents * sub) / itemsSubtotal;
+            const baseAdj = Math.trunc(exact);
+            return { uid, sub, adj: baseAdj, frac: Math.abs(exact - baseAdj) };
+          });
+        let rem = adjustmentCents - entries.reduce((a, e) => a + e.adj, 0);
+        const byFrac = [...entries].sort((a, b) => b.frac - a.frac);
+        const step = rem > 0 ? 1 : -1;
+        let i = 0, guard = 0;
+        while (rem !== 0 && byFrac.length > 0 && guard < byFrac.length * 4) {
+          const t = byFrac[i % byFrac.length];
+          if (step > 0 || t.sub + t.adj > 0) { t.adj += step; rem -= step; }
+          i++; guard++;
+        }
+        for (const e of entries) finalMap.set(e.uid, Math.max(0, e.sub + e.adj));
+      }
+      return Array.from(finalMap.entries())
+        .filter(([, v]) => v > 0)
+        .map(([userId, shareCents]) => ({ userId, shareCents }));
     }
 
     function fmtCents(cents, currency = 'INR', signed = false) {
@@ -1310,6 +1355,10 @@
         const isCompleted = d.group.status === 'completed';
         const isCircle = d.group.groupType === 'circle';
         const splitMap = Object.fromEntries((exp.splits || []).map(s => [s.userId, s.shareCents]));
+        const payerList = (exp.payers && exp.payers.length > 0) ? exp.payers : [{ userId: exp.paidBy, userName: exp.paidByName, paidCents: exp.amountCents }];
+        const payerMap = Object.fromEntries(payerList.map(p => [p.userId, p.paidCents]));
+        const isMulti = payerList.length > 1;
+        const memberNameMap = Object.fromEntries(d.members.map(mem => [mem.id, mem.name.split(' ')[0]]));
         const displayMembers = isCircle ? d.members.filter(mem => (splitMap[mem.id] || 0) > 0) : d.members;
         return `
           <div class="sheet-backdrop">
@@ -1317,16 +1366,40 @@
               <div class="sheet-head"><strong>${esc(exp.description)}</strong><button class="chip-sm" onclick="state.modal=null; render();">✕</button></div>
               <div class="sheet-body stack-4">
                 <div class="card" style="background:var(--bg-subtle);">
-                  <div style="font-size:11px; font-weight:700; color:var(--text-muted);">PAID BY ${esc(exp.paidByName.toUpperCase())}</div>
+                  <div style="font-size:11px; font-weight:700; color:var(--text-muted);">${isMulti ? `PAID BY ${payerList.length} PEOPLE` : `PAID BY ${esc(exp.paidByName.toUpperCase())}`}</div>
                   <div style="font-size:24px; font-weight:800; margin-top:2px;">${fmtCents(exp.amountCents, cur)}</div>
+                  ${isMulti ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;">${payerList.map(p => `<span class="chip-sm" style="background:var(--bg-card); font-size:11px;">${esc(memberNameMap[p.userId] || p.userName)}: ${fmtCents(p.paidCents, cur)}</span>`).join('')}</div>` : ''}
                   <div style="font-size:12px; color:var(--text-secondary); margin-top:4px;">${esc(exp.category)} • ${esc(splitSummary(exp, d.members, d.group.groupType))}</div>
                 </div>
+                ${(exp.items || []).length > 0 ? `
+                  <div class="list-card">
+                    ${exp.items.map(it => {
+                      const sharedLbl = (it.sharedBy || []).length === d.members.length ? 'Everyone' : (it.sharedBy || []).map(uid => memberNameMap[uid] || 'Member').join(', ');
+                      return `
+                        <div class="list-row">
+                          <div>
+                            <div style="font-size:13px; font-weight:700;">${esc(it.name)}</div>
+                            <div style="font-size:11px; color:var(--text-muted);">${esc(sharedLbl)}</div>
+                          </div>
+                          <strong style="font-size:13px;">${fmtCents(it.amountCents, cur)}</strong>
+                        </div>
+                      `;
+                    }).join('')}
+                    ${(exp.adjustmentCents || 0) !== 0 ? `
+                      <div class="list-row">
+                        <span style="font-size:12px; color:var(--text-secondary);">${exp.adjustmentCents > 0 ? 'Tax / Tip (proportional)' : 'Discount (proportional)'}</span>
+                        <strong style="font-size:13px; color:${exp.adjustmentCents < 0 ? 'var(--emerald-600)' : 'var(--text-primary)'};">${exp.adjustmentCents > 0 ? '+' : '-'}${fmtCents(Math.abs(exp.adjustmentCents), cur)}</strong>
+                      </div>
+                    ` : ''}
+                  </div>
+                ` : ''}
                 <div class="list-card">
                   ${displayMembers.map(mem => {
                     const share = splitMap[mem.id] || 0;
+                    const paidAmt = payerMap[mem.id] || 0;
                     return `
                       <div class="list-row">
-                        <span style="font-size:13px; font-weight:600; color:${share > 0 ? 'var(--text-primary)' : 'var(--text-muted)'};">${esc(mem.name)}${mem.id === exp.paidBy ? ' (Payer)' : ''}</span>
+                        <span style="font-size:13px; font-weight:600; color:${share > 0 ? 'var(--text-primary)' : 'var(--text-muted)'};">${esc(mem.name)}${paidAmt > 0 ? (isMulti ? ` (Paid ${fmtCents(paidAmt, cur)})` : ' (Payer)') : ''}</span>
                         <strong style="font-size:13px; color:${share > 0 ? 'var(--text-primary)' : 'var(--text-muted)'};">${share > 0 ? fmtCents(share, cur) : 'Excluded'}</strong>
                       </div>
                     `;
@@ -1414,8 +1487,21 @@
         const exactMap = m.exactMap || {};
         const pctMap = m.pctMap || {};
         const incMembers = d.members.filter(mem => included.includes(mem.id));
-        const totalCents = Math.round((parseFloat(m.amount || '0') || 0) * 100);
+        const multiPayer = Boolean(m.multiPayer);
+        const payerMap = m.payerMap || {};
+        const itemsList = m.items || [{ name: '', amount: '', sharedBy: d.members.map(x => x.id) }];
+        const adjType = m.adjType || 'tax';
+        const adjAmount = m.adjAmount || '';
+        const adjCents = Math.round((parseFloat(adjAmount || '0') || 0) * 100) * (adjType === 'discount' ? -1 : 1);
+        const itemsTotalCents = splitType === 'items'
+          ? itemsList.reduce((acc, it) => acc + Math.round((parseFloat(it.amount || '0') || 0) * 100), 0) + adjCents
+          : 0;
+        const totalCents = splitType === 'items' && itemsTotalCents > 0
+          ? itemsTotalCents
+          : Math.round((parseFloat(m.amount || '0') || 0) * 100);
         const perPersonCents = incMembers.length > 0 ? Math.floor(totalCents / incMembers.length) : 0;
+        const itemPreviewShares = splitType === 'items' && itemsTotalCents > 0 ? computeWebItemizedSplits(itemsList, adjCents) : [];
+        const itemShareMap = Object.fromEntries(itemPreviewShares.map(s => [s.userId, s.shareCents]));
 
         return `
           <div class="sheet-backdrop">
@@ -1458,10 +1544,33 @@
                 <select class="field-select" id="mExpCat" onchange="state.modal.category=this.value;">
                   ${CATEGORIES.map(c => `<option value="${esc(c.id)}" ${(m.category || 'Food')===c.id?'selected':''}>${esc(c.label)}</option>`).join('')}
                 </select>
-                <select class="field-select" id="mExpPaidBy" onchange="state.modal.paidBy=this.value;">
-                  ${d.members.map(mem => `<option value="${esc(mem.id)}" ${mem.id===(m.paidBy || state.user.id)?'selected':''}>Paid by ${esc(mem.name)}</option>`).join('')}
-                </select>
+                <div class="row-between">
+                  <strong style="font-size:12px;">Paid by</strong>
+                  ${d.members.length > 1 ? `<button type="button" class="chip-sm" style="color:${isCircle ? '#8b5cf6' : 'var(--emerald-600)'};" onclick="toggleWebMultiPayer()">${multiPayer ? 'Single payer' : '+ Multi-payer'}</button>` : ''}
+                </div>
+                ${!multiPayer ? `
+                  <select class="field-select" id="mExpPaidBy" onchange="state.modal.paidBy=this.value;">
+                    ${d.members.map(mem => `<option value="${esc(mem.id)}" ${mem.id===(m.paidBy || state.user.id)?'selected':''}>Paid by ${esc(mem.name)}</option>`).join('')}
+                  </select>
+                ` : `
+                  <div class="list-card">
+                    ${d.members.map(mem => `
+                      <div class="list-row" style="cursor:default;">
+                        <span style="font-size:13px; font-weight:600;">${esc(mem.name)}</span>
+                        <input class="field-input" type="number" step="0.01" style="width:105px; padding:7px 10px; text-align:right;" placeholder="0.00" value="${esc(payerMap[mem.id] || '')}" oninput="state.modal.payerMap['${esc(mem.id)}']=this.value; updateWebMultiPayerStatus();" />
+                      </div>
+                    `).join('')}
+                    <div class="list-row" style="cursor:default; background:var(--bg-subtle);" id="mMultiPayerStatus">
+                      ${(() => {
+                        const paidSum = d.members.reduce((a, mem) => a + Math.round((parseFloat(payerMap[mem.id] || '0') || 0) * 100), 0);
+                        const diff = totalCents - paidSum;
+                        return `<span style="font-size:11px; font-weight:700;">Paid: ${fmtCents(paidSum, d.group.currency)}</span><strong style="font-size:11px; color:${totalCents > 0 && diff === 0 ? 'var(--emerald-600)' : 'var(--amber-700)'};">${totalCents > 0 && diff === 0 ? '✓ Matches bill' : (diff > 0 ? fmtCents(diff, d.group.currency) + ' left' : fmtCents(Math.abs(diff), d.group.currency) + ' over')}</strong>`;
+                      })()}
+                    </div>
+                  </div>
+                `}
 
+                ${splitType !== 'items' ? `
                 <div>
                   <div class="row-between" style="margin-bottom:6px;">
                     <strong style="font-size:12px;">Select Users (${incMembers.length}/${d.members.length})</strong>
@@ -1490,19 +1599,56 @@
                     }).join('')}
                   </div>
                 </div>
+                ` : ''}
 
                 <div>
                   <div class="row-between" style="margin-bottom:6px;">
                     <strong style="font-size:12px;">Split Share</strong>
                     ${splitType === 'equal' && incMembers.length > 0 ? `<span style="font-size:11px; font-weight:700; color:${isCircle ? '#8b5cf6' : 'var(--emerald-600)'};">${fmtCents(perPersonCents, d.group.currency)} / person</span>` : ''}
                   </div>
-                  <div class="pill-tabs three">
+                  <div class="pill-tabs four">
                     <button type="button" class="pill-tab ${splitType==='equal'?'active':''}" onclick="setWebSplitType('equal')">Equal</button>
-                    <button type="button" class="pill-tab ${splitType==='exact'?'active':''}" onclick="setWebSplitType('exact')">Number</button>
-                    <button type="button" class="pill-tab ${splitType==='percentage'?'active':''}" onclick="setWebSplitType('percentage')">% Share</button>
+                    <button type="button" class="pill-tab ${splitType==='exact'?'active':''}" onclick="setWebSplitType('exact')">Exact</button>
+                    <button type="button" class="pill-tab ${splitType==='percentage'?'active':''}" onclick="setWebSplitType('percentage')">%</button>
+                    <button type="button" class="pill-tab ${splitType==='items'?'active':''}" onclick="setWebSplitType('items')">Items</button>
                   </div>
                 </div>
 
+                ${splitType === 'items' ? `
+                  <div class="stack-4">
+                    ${itemsList.map((it, idx) => `
+                      <div class="card" style="background:var(--bg-subtle); padding:10px; border-radius:14px;">
+                        <div style="display:flex; gap:6px; align-items:center;">
+                          <input class="field-input" style="flex:3; padding:7px 10px; font-size:12px;" placeholder="Item #${idx+1} (e.g. Pizza)" value="${esc(it.name || '')}" oninput="state.modal.items[${idx}].name=this.value;" />
+                          <input class="field-input" type="number" step="0.01" style="flex:2; padding:7px 10px; font-size:12px; text-align:right;" placeholder="0.00" value="${esc(it.amount || '')}" oninput="state.modal.items[${idx}].amount=this.value; syncWebItemsAmount();" />
+                          ${itemsList.length > 1 ? `<button type="button" class="chip-sm" onclick="removeWebItem(${idx})">✕</button>` : ''}
+                        </div>
+                        <div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:8px;">
+                          ${d.members.map(mem => {
+                            const picked = (it.sharedBy || []).includes(mem.id);
+                            return `<button type="button" class="chip-sm" style="font-size:11px; ${picked ? (isCircle ? 'background:#7c3aed; color:white;' : 'background:var(--emerald-600); color:white;') : ''}" onclick="toggleWebItemMember(${idx}, '${esc(mem.id)}')">${esc(mem.name.split(' ')[0])}</button>`;
+                          }).join('')}
+                        </div>
+                      </div>
+                    `).join('')}
+                    <button type="button" class="btn-outline" style="padding:9px; font-size:12px;" onclick="addWebItem()">+ Add Another Item</button>
+                    <div class="card" style="background:var(--bg-subtle); padding:10px; border-radius:14px; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                      <div style="display:flex; gap:6px;">
+                        <button type="button" class="chip-sm" style="${adjType==='tax' ? 'background:var(--emerald-600); color:white;' : ''}" onclick="state.modal.adjType='tax'; syncWebItemsAmount(); render();">+ Tax/Tip</button>
+                        <button type="button" class="chip-sm" style="${adjType==='discount' ? 'background:var(--emerald-600); color:white;' : ''}" onclick="state.modal.adjType='discount'; syncWebItemsAmount(); render();">- Discount</button>
+                      </div>
+                      <input class="field-input" type="number" step="0.01" style="width:95px; padding:7px 10px; text-align:right; font-size:12px;" placeholder="0.00" value="${esc(adjAmount)}" oninput="state.modal.adjAmount=this.value; syncWebItemsAmount();" />
+                    </div>
+                    <div id="mItemsPreview">${itemPreviewShares.length > 0 ? `
+                      <div style="background:var(--emerald-50); border:1px solid var(--emerald-200); padding:10px; border-radius:12px;">
+                        <div class="row-between" style="font-size:12px; font-weight:800; color:var(--emerald-700);"><span>Itemized Total</span><span>${fmtCents(itemsTotalCents, d.group.currency)}</span></div>
+                        <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;">
+                          ${d.members.filter(mem => (itemShareMap[mem.id] || 0) > 0).map(mem => `<span class="chip-sm" style="background:var(--bg-card); font-size:11px;">${esc(mem.name.split(' ')[0])}: ${fmtCents(itemShareMap[mem.id], d.group.currency)}</span>`).join('')}
+                        </div>
+                      </div>
+                    ` : ''}</div>
+                  </div>
+                ` : `
                 <div class="list-card">
                   ${incMembers.length === 0 ? `<div style="padding:14px; text-align:center; font-size:12px; color:var(--text-muted);">Select at least one user above.</div>` : incMembers.map(mem => {
                     if (splitType === 'exact') {
@@ -1534,6 +1680,7 @@
                     `;
                   }).join('')}
                 </div>
+                `}
 
                 ${!editing ? `
                   <select class="field-select" id="mExpFreq" onchange="state.modal.recurringFreq=this.value;">
@@ -1642,13 +1789,14 @@
       ];
       for (const e of d.expenses) {
         const sp = Object.fromEntries((e.splits || []).map(x => [x.userId, x.shareCents]));
+        const pMap = Object.fromEntries(((e.payers && e.payers.length > 0) ? e.payers : [{ userId: e.paidBy, paidCents: e.amountCents }]).map(p => [p.userId, p.paidCents]));
         lines.push([
           e.expenseDate || (e.createdAt || '').slice(0, 10),
           e.description,
           e.category,
           fmt(e.amountCents),
           cur,
-          ...d.members.map(m => fmt((e.paidBy === m.id ? e.amountCents : 0) - (sp[m.id] || 0)))
+          ...d.members.map(m => fmt((pMap[m.id] || 0) - (sp[m.id] || 0)))
         ].map(cell).join(','));
       }
       for (const s of d.settlements) {
@@ -1986,7 +2134,84 @@
     window.setWebSplitType = (t) => {
       state.modal.splitType = t;
       if (t === 'percentage') seedModalPercents();
+      if (t === 'items') {
+        if (!state.modal.items || state.modal.items.length === 0) {
+          state.modal.items = [{ name: '', amount: '', sharedBy: state.groupDetail.members.map(x => x.id) }];
+        }
+      }
       render();
+    };
+
+    window.toggleWebMultiPayer = () => {
+      const m = state.modal;
+      m.multiPayer = !m.multiPayer;
+      m.payerMap = m.payerMap || {};
+      if (m.multiPayer) {
+        const curSum = Object.values(m.payerMap).reduce((a, v) => a + (parseFloat(v || '0') || 0), 0);
+        const amt = parseFloat(document.getElementById('mExpAmt')?.value || m.amount || '0') || 0;
+        if (curSum === 0 && amt > 0) {
+          m.payerMap[m.paidBy || state.user.id] = amt.toFixed(2);
+        }
+      }
+      render();
+    };
+
+    window.updateWebMultiPayerStatus = () => {
+      const d = state.groupDetail;
+      const m = state.modal || {};
+      const el = document.getElementById('mMultiPayerStatus');
+      if (!el || !d) return;
+      const totalCents = Math.round((parseFloat(document.getElementById('mExpAmt')?.value || m.amount || '0') || 0) * 100);
+      const paidSum = d.members.reduce((a, mem) => a + Math.round((parseFloat((m.payerMap && m.payerMap[mem.id]) || '0') || 0) * 100), 0);
+      const diff = totalCents - paidSum;
+      el.innerHTML = `<span style="font-size:11px; font-weight:700;">Paid: ${fmtCents(paidSum, d.group.currency)}</span><strong style="font-size:11px; color:${totalCents > 0 && diff === 0 ? 'var(--emerald-600)' : 'var(--amber-700)'};">${totalCents > 0 && diff === 0 ? '✓ Matches bill' : (diff > 0 ? fmtCents(diff, d.group.currency) + ' left' : fmtCents(Math.abs(diff), d.group.currency) + ' over')}</strong>`;
+    };
+
+    window.addWebItem = () => {
+      state.modal.items = state.modal.items || [];
+      state.modal.items.push({ name: '', amount: '', sharedBy: state.groupDetail.members.map(x => x.id) });
+      render();
+    };
+
+    window.removeWebItem = (idx) => {
+      state.modal.items.splice(idx, 1);
+      syncWebItemsAmount();
+      render();
+    };
+
+    window.toggleWebItemMember = (idx, uid) => {
+      const it = state.modal.items[idx];
+      if (!it) return;
+      it.sharedBy = it.sharedBy || [];
+      it.sharedBy = it.sharedBy.includes(uid) ? it.sharedBy.filter(x => x !== uid) : [...it.sharedBy, uid];
+      syncWebItemsAmount();
+      render();
+    };
+
+    window.syncWebItemsAmount = () => {
+      const d = state.groupDetail;
+      const m = state.modal;
+      if (!d || !m) return;
+      const items = m.items || [];
+      const adjCents = Math.round((parseFloat(m.adjAmount || '0') || 0) * 100) * (m.adjType === 'discount' ? -1 : 1);
+      const totalCents = items.reduce((a, it) => a + Math.round((parseFloat(it.amount || '0') || 0) * 100), 0) + adjCents;
+      m.amount = totalCents > 0 ? (totalCents / 100).toFixed(2) : '';
+      const amtEl = document.getElementById('mExpAmt');
+      if (amtEl) amtEl.value = m.amount;
+      const prevEl = document.getElementById('mItemsPreview');
+      if (prevEl) {
+        const shares = totalCents > 0 ? computeWebItemizedSplits(items, adjCents) : [];
+        const shareMap = Object.fromEntries(shares.map(s => [s.userId, s.shareCents]));
+        prevEl.innerHTML = shares.length > 0 ? `
+          <div style="background:var(--emerald-50); border:1px solid var(--emerald-200); padding:10px; border-radius:12px;">
+            <div class="row-between" style="font-size:12px; font-weight:800; color:var(--emerald-700);"><span>Itemized Total</span><span>${fmtCents(totalCents, d.group.currency)}</span></div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;">
+              ${d.members.filter(mem => (shareMap[mem.id] || 0) > 0).map(mem => `<span class="chip-sm" style="background:var(--bg-card); font-size:11px;">${esc(mem.name.split(' ')[0])}: ${fmtCents(shareMap[mem.id], d.group.currency)}</span>`).join('')}
+            </div>
+          </div>
+        ` : '';
+      }
+      updateWebMultiPayerStatus();
     };
 
     window.toggleWebExpMember = (uid) => {
@@ -2027,10 +2252,15 @@
         type: 'addExpense',
         category: state.groupDetail.group.groupType === 'circle' ? 'Food' : 'Travel',
         paidBy: state.user.id,
+        multiPayer: false,
+        payerMap: {},
         splitType: 'equal',
         included: state.groupDetail.members.map(mem => mem.id),
         exactMap: {},
         pctMap: {},
+        items: [{ name: '', amount: '', sharedBy: state.groupDetail.members.map(mem => mem.id) }],
+        adjType: 'tax',
+        adjAmount: '',
         recurringFreq: 'none'
       };
       seedModalPercents();
@@ -2149,9 +2379,13 @@
       if (!exp) return;
       const exactMap = {};
       const pctMap = {};
+      const payerMap = {};
       for (const s of (exp.splits || [])) {
         exactMap[s.userId] = (s.shareCents / 100).toFixed(2);
         pctMap[s.userId] = exp.amountCents > 0 ? ((s.shareCents * 100) / exp.amountCents).toFixed(1) : '0';
+      }
+      for (const p of (exp.payers || [])) {
+        payerMap[p.userId] = (p.paidCents / 100).toFixed(2);
       }
       state.modal = {
         type: 'addExpense',
@@ -2160,11 +2394,18 @@
         amount: (exp.amountCents / 100).toFixed(2),
         category: exp.category,
         paidBy: exp.paidBy,
+        multiPayer: (exp.payers || []).length > 1,
+        payerMap,
         expenseDate: exp.expenseDate,
         splitType: exp.splitType || 'equal',
         included: (exp.splits || []).filter(s => s.shareCents > 0).map(s => s.userId),
         exactMap,
-        pctMap
+        pctMap,
+        items: (exp.items || []).length > 0
+          ? exp.items.map(it => ({ name: it.name, amount: (it.amountCents / 100).toFixed(2), sharedBy: it.sharedBy || [] }))
+          : [{ name: '', amount: '', sharedBy: state.groupDetail.members.map(mem => mem.id) }],
+        adjType: (exp.adjustmentCents || 0) < 0 ? 'discount' : 'tax',
+        adjAmount: (exp.adjustmentCents || 0) !== 0 ? (Math.abs(exp.adjustmentCents) / 100).toFixed(2) : ''
       };
       render();
     };
@@ -2185,54 +2426,99 @@
         const d = state.groupDetail;
         const m = state.modal || {};
         const description = document.getElementById('mExpDesc').value.trim();
-        const amountCents = Math.round((parseFloat(document.getElementById('mExpAmt').value) || 0) * 100);
+        let amountCents = Math.round((parseFloat(document.getElementById('mExpAmt').value) || 0) * 100);
         const category = document.getElementById('mExpCat').value;
-        const paidBy = document.getElementById('mExpPaidBy').value;
+        let paidBy = document.getElementById('mExpPaidBy')?.value || m.paidBy || state.user.id;
         const splitType = m.splitType || 'equal';
         const selectedIds = m.included || [];
         if (!description) return showToast('Enter a description.');
-        if (amountCents <= 0) return showToast('Enter an amount greater than 0.');
-        if (selectedIds.length === 0) return showToast('Select at least one person to split with.');
 
         let splits = [];
-        if (splitType === 'exact') {
-          let sum = 0;
-          for (const uid of selectedIds) {
-            const val = parseFloat((m.exactMap && m.exactMap[uid]) || '0') || 0;
-            if (val < 0) return showToast('Amounts cannot be negative.');
-            const shareCents = Math.round(val * 100);
-            sum += shareCents;
-            splits.push({ userId: uid, shareCents });
+        let itemsPayload = undefined;
+        let adjustmentCents = 0;
+        if (splitType === 'items') {
+          const builtItems = [];
+          let subtotal = 0;
+          for (const it of (m.items || [])) {
+            const name = (it.name || '').trim();
+            const cents = Math.round((parseFloat(it.amount || '0') || 0) * 100);
+            const sharedBy = Array.from(new Set(it.sharedBy || []));
+            if (!name && !it.amount) continue;
+            if (!name) return showToast('Every item needs a name.');
+            if (cents <= 0) return showToast(`Item "${name}" needs an amount > 0.`);
+            if (sharedBy.length === 0) return showToast(`Select at least one person for "${name}".`);
+            subtotal += cents;
+            builtItems.push({ name, amountCents: cents, sharedBy });
           }
-          if (sum !== amountCents) {
-            return showToast(`Exact amounts (${(sum/100).toFixed(2)}) must equal ${(amountCents/100).toFixed(2)}.`);
-          }
-        } else if (splitType === 'percentage') {
-          let pctSum = 0;
-          const items = selectedIds.map(uid => {
-            const p = parseFloat((m.pctMap && m.pctMap[uid]) || '0') || 0;
-            pctSum += p;
-            return { uid, p };
-          });
-          if (Math.abs(pctSum - 100) > 0.5) {
-            return showToast(`Percentages must add up to 100% (currently ${pctSum.toFixed(1)}%).`);
-          }
-          let allocated = 0;
-          splits = items.map((item, idx) => {
-            let shareCents = idx === items.length - 1 ? amountCents - allocated : Math.round((amountCents * item.p) / 100);
-            if (shareCents < 0) shareCents = 0;
-            allocated += shareCents;
-            return { userId: item.uid, shareCents };
-          });
+          if (builtItems.length === 0) return showToast('Add at least one item.');
+          adjustmentCents = Math.round((parseFloat(m.adjAmount || '0') || 0) * 100) * (m.adjType === 'discount' ? -1 : 1);
+          amountCents = subtotal + adjustmentCents;
+          if (amountCents <= 0) return showToast('Items total + tax/discount must be > 0.');
+          splits = computeWebItemizedSplits(m.items, adjustmentCents);
+          itemsPayload = builtItems;
         } else {
-          const count = selectedIds.length;
-          const base = Math.floor(amountCents / count);
-          let rem = amountCents % count;
-          splits = selectedIds.map(uid => {
-            const shareCents = base + (rem > 0 ? 1 : 0);
-            if (rem > 0) rem--;
-            return { userId: uid, shareCents };
-          });
+          if (amountCents <= 0) return showToast('Enter an amount greater than 0.');
+          if (selectedIds.length === 0) return showToast('Select at least one person to split with.');
+          if (splitType === 'exact') {
+            let sum = 0;
+            for (const uid of selectedIds) {
+              const val = parseFloat((m.exactMap && m.exactMap[uid]) || '0') || 0;
+              if (val < 0) return showToast('Amounts cannot be negative.');
+              const shareCents = Math.round(val * 100);
+              sum += shareCents;
+              splits.push({ userId: uid, shareCents });
+            }
+            if (sum !== amountCents) {
+              return showToast(`Exact amounts (${(sum/100).toFixed(2)}) must equal ${(amountCents/100).toFixed(2)}.`);
+            }
+          } else if (splitType === 'percentage') {
+            let pctSum = 0;
+            const items = selectedIds.map(uid => {
+              const p = parseFloat((m.pctMap && m.pctMap[uid]) || '0') || 0;
+              pctSum += p;
+              return { uid, p };
+            });
+            if (Math.abs(pctSum - 100) > 0.5) {
+              return showToast(`Percentages must add up to 100% (currently ${pctSum.toFixed(1)}%).`);
+            }
+            let allocated = 0;
+            splits = items.map((item, idx) => {
+              let shareCents = idx === items.length - 1 ? amountCents - allocated : Math.round((amountCents * item.p) / 100);
+              if (shareCents < 0) shareCents = 0;
+              allocated += shareCents;
+              return { userId: item.uid, shareCents };
+            });
+          } else {
+            const count = selectedIds.length;
+            const base = Math.floor(amountCents / count);
+            let rem = amountCents % count;
+            splits = selectedIds.map(uid => {
+              const shareCents = base + (rem > 0 ? 1 : 0);
+              if (rem > 0) rem--;
+              return { userId: uid, shareCents };
+            });
+          }
+        }
+
+        let payersPayload = undefined;
+        if (m.multiPayer) {
+          const list = [];
+          let paidSum = 0;
+          let maxPaid = -1;
+          for (const mem of d.members) {
+            const val = parseFloat((m.payerMap && m.payerMap[mem.id]) || '0') || 0;
+            if (val < 0) return showToast('Payer amounts cannot be negative.');
+            const cents = Math.round(val * 100);
+            if (cents > 0) {
+              list.push({ userId: mem.id, paidCents: cents });
+              paidSum += cents;
+              if (cents > maxPaid) { maxPaid = cents; paidBy = mem.id; }
+            }
+          }
+          if (list.length === 0 || paidSum !== amountCents) {
+            return showToast(`Payer amounts (${(paidSum/100).toFixed(2)}) must equal ${(amountCents/100).toFixed(2)}.`);
+          }
+          payersPayload = list;
         }
 
         const isEdit = Boolean(m.expenseId);
@@ -2246,7 +2532,10 @@
 
         const clientMutationId = isEdit ? undefined : ('web_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7));
         const payload = {
-          description, amountCents, paidBy, splitType,
+          description, amountCents, paidBy,
+          ...(payersPayload ? { payers: payersPayload } : {}),
+          splitType,
+          ...(splitType === 'items' ? { adjustmentCents, items: itemsPayload } : {}),
           category, expenseDate: m.expenseDate || now.toISOString().slice(0, 10), splits,
           ...(recurring ? { recurring } : {}),
           ...(clientMutationId ? { clientMutationId } : {})

@@ -93,10 +93,28 @@ export interface ExpenseRow {
   amount_cents: number;
   paid_by: string;
   split_type: 'equal' | 'exact' | 'percentage';
+  split_mode?: string | null;
+  adjustment_cents?: number;
   category: string;
   created_by: string;
   expense_date: string;
   created_at: string;
+}
+
+export interface ExpensePayerRow {
+  id: string;
+  expense_id: string;
+  user_id: string;
+  paid_cents: number;
+}
+
+export interface ExpenseItemRow {
+  id: string;
+  expense_id: string;
+  name: string;
+  amount_cents: number;
+  shared_by_json: string;
+  sort_order: number;
 }
 
 export interface ExpenseSplitRow {

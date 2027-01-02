@@ -33,11 +33,31 @@ class AddExpenseScreen extends ConsumerStatefulWidget {
   ConsumerState<AddExpenseScreen> createState() => _AddExpenseScreenState();
 }
 
+class _ItemDraft {
+  final TextEditingController nameCtrl;
+  final TextEditingController amountCtrl;
+  final Set<String> sharedBy;
+
+  _ItemDraft({
+    String name = '',
+    String amount = '',
+    required Set<String> sharedBy,
+  })  : nameCtrl = TextEditingController(text: name),
+        amountCtrl = TextEditingController(text: amount),
+        sharedBy = Set<String>.from(sharedBy);
+
+  void dispose() {
+    nameCtrl.dispose();
+    amountCtrl.dispose();
+  }
+}
+
 class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
   final _descCtrl = TextEditingController();
   final _amountCtrl = TextEditingController();
   late String _groupId;
   String? _paidBy;
+  bool _multiPayer = false;
   String _splitType = 'equal';
   String _category = 'Food';
   bool _saving = false;
@@ -55,6 +75,10 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
   Set<String> _includedUserIds = {};
   final Map<String, TextEditingController> _exactCtrls = {};
   final Map<String, TextEditingController> _percentCtrls = {};
+  final Map<String, TextEditingController> _payerCtrls = {};
+  final List<_ItemDraft> _itemDrafts = [];
+  final TextEditingController _adjustmentCtrl = TextEditingController();
+  bool _adjustmentIsDiscount = false;
 
   final SpeechToText _speech = SpeechToText();
   bool _speechReady = false;
@@ -98,13 +122,39 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
     _descCtrl.dispose();
     _amountCtrl.dispose();
     _monthlyDayCtrl.dispose();
+    _adjustmentCtrl.dispose();
     for (final c in _exactCtrls.values) {
       c.dispose();
     }
     for (final c in _percentCtrls.values) {
       c.dispose();
     }
+    for (final c in _payerCtrls.values) {
+      c.dispose();
+    }
+    for (final it in _itemDrafts) {
+      it.dispose();
+    }
     super.dispose();
+  }
+
+  void _disposeMemberControllers() {
+    for (final c in _exactCtrls.values) {
+      c.dispose();
+    }
+    for (final c in _percentCtrls.values) {
+      c.dispose();
+    }
+    for (final c in _payerCtrls.values) {
+      c.dispose();
+    }
+    for (final it in _itemDrafts) {
+      it.dispose();
+    }
+    _exactCtrls.clear();
+    _percentCtrls.clear();
+    _payerCtrls.clear();
+    _itemDrafts.clear();
   }
 
   void _seedMembers(GroupDetail detail) {
@@ -118,14 +168,22 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
             paidBy: existing.paidBy,
             amountCents: existing.amountCents,
             splits: existing.splits,
+            payers: existing.payers,
+            items: existing.items,
+            adjustmentCents: existing.adjustmentCents,
           )
         : (rec != null && rec.groupId == detail.group.id
             ? (
                 paidBy: rec.paidBy,
                 amountCents: rec.amountCents,
                 splits: rec.splits,
+                payers: const <ExpensePayerItem>[],
+                items: const <ExpenseLineItem>[],
+                adjustmentCents: 0,
               )
             : null);
+
+    _disposeMemberControllers();
 
     if (seededSource != null) {
       final hasPayer = members.any((m) => m.id == seededSource.paidBy);
@@ -134,14 +192,8 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
       final included = splitMap.entries.where((e) => e.value > 0).map((e) => e.key).toSet();
       _includedUserIds = included.isNotEmpty ? included : members.map((m) => m.id).toSet();
 
-      for (final c in _exactCtrls.values) {
-        c.dispose();
-      }
-      for (final c in _percentCtrls.values) {
-        c.dispose();
-      }
-      _exactCtrls.clear();
-      _percentCtrls.clear();
+      final payerMap = {for (final p in seededSource.payers) p.userId: p.paidCents};
+      _multiPayer = seededSource.payers.length > 1;
 
       for (final m in members) {
         final cents = splitMap[m.id] ?? 0;
@@ -150,22 +202,42 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
         );
         final pct = seededSource.amountCents > 0 ? (cents * 100.0 / seededSource.amountCents) : 0.0;
         _percentCtrls[m.id] = TextEditingController(text: pct.toStringAsFixed(1));
+        final paidCents = _multiPayer
+            ? (payerMap[m.id] ?? 0)
+            : (m.id == _paidBy ? seededSource.amountCents : 0);
+        _payerCtrls[m.id] = TextEditingController(
+          text: paidCents > 0 ? (paidCents / 100.0).toStringAsFixed(2) : '0',
+        );
+      }
+
+      if (seededSource.items.isNotEmpty) {
+        for (final it in seededSource.items) {
+          _itemDrafts.add(
+            _ItemDraft(
+              name: it.name,
+              amount: (it.amountCents / 100.0).toStringAsFixed(2),
+              sharedBy: it.sharedBy.isNotEmpty
+                  ? it.sharedBy.toSet()
+                  : members.map((m) => m.id).toSet(),
+            ),
+          );
+        }
+        _adjustmentIsDiscount = seededSource.adjustmentCents < 0;
+        _adjustmentCtrl.text = seededSource.adjustmentCents != 0
+            ? (seededSource.adjustmentCents.abs() / 100.0).toStringAsFixed(2)
+            : '';
+      } else {
+        _itemDrafts.add(_ItemDraft(sharedBy: _includedUserIds));
+        _adjustmentIsDiscount = false;
+        _adjustmentCtrl.clear();
       }
       return;
     }
 
     final hasCurrent = members.any((m) => m.id == widget.currentUserId);
     _paidBy = hasCurrent ? widget.currentUserId : members.first.id;
+    _multiPayer = false;
     _includedUserIds = members.map((m) => m.id).toSet();
-
-    for (final c in _exactCtrls.values) {
-      c.dispose();
-    }
-    for (final c in _percentCtrls.values) {
-      c.dispose();
-    }
-    _exactCtrls.clear();
-    _percentCtrls.clear();
 
     final evenPct = members.isEmpty ? 0 : (100 ~/ members.length);
     for (var i = 0; i < members.length; i++) {
@@ -173,7 +245,55 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
       _exactCtrls[m.id] = TextEditingController(text: '0');
       final pct = i == 0 ? 100 - (evenPct * (members.length - 1)) : evenPct;
       _percentCtrls[m.id] = TextEditingController(text: pct.toString());
+      _payerCtrls[m.id] = TextEditingController(text: '0');
     }
+    _itemDrafts.add(_ItemDraft(sharedBy: _includedUserIds));
+    _adjustmentIsDiscount = false;
+    _adjustmentCtrl.clear();
+  }
+
+  int _itemsSubtotalCents() {
+    var sum = 0;
+    for (final it in _itemDrafts) {
+      sum += _parseCents(it.amountCtrl.text);
+    }
+    return sum;
+  }
+
+  int _adjustmentCentsValue() {
+    final abs = _parseCents(_adjustmentCtrl.text);
+    return _adjustmentIsDiscount ? -abs : abs;
+  }
+
+  void _syncTotalFromItems() {
+    final total = _itemsSubtotalCents() + _adjustmentCentsValue();
+    _amountCtrl.text = total > 0 ? (total / 100.0).toStringAsFixed(2) : '';
+  }
+
+  List<ExpenseLineItem> _buildPreviewLineItems() {
+    final out = <ExpenseLineItem>[];
+    for (final it in _itemDrafts) {
+      final cents = _parseCents(it.amountCtrl.text);
+      if (cents > 0 && it.sharedBy.isNotEmpty) {
+        out.add(
+          ExpenseLineItem(
+            name: it.nameCtrl.text.trim().isEmpty ? 'Item' : it.nameCtrl.text.trim(),
+            amountCents: cents,
+            sharedBy: it.sharedBy.toList(),
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  int _assignedPayersCents(List<AppUser> members) {
+    var sum = 0;
+    for (final m in members) {
+      final val = double.tryParse(_payerCtrls[m.id]?.text.trim() ?? '') ?? 0;
+      if (val > 0) sum += (val * 100).round();
+    }
+    return sum;
   }
 
   void _redistributePercentsEvenly(List<AppUser> members) {
@@ -294,6 +414,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
       if (draft.paidByUserId != null &&
           detail.members.any((m) => m.id == draft.paidByUserId)) {
         _paidBy = draft.paidByUserId;
+        _multiPayer = false;
       }
       _splitType = draft.splitType;
       _includedUserIds = draft.includedUserIds.toSet();
@@ -305,64 +426,153 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
 
   Future<void> _submit(GroupDetail detail) async {
     final description = _descCtrl.text.trim();
-    final totalCents = _parseCents(_amountCtrl.text);
-
     if (description.isEmpty) {
       setState(() => _error = 'Please enter a description for this expense.');
       return;
     }
-    if (totalCents <= 0) {
-      setState(() => _error = 'Please enter an amount greater than 0.');
-      return;
-    }
-    if (_includedUserIds.isEmpty) {
-      setState(() => _error = 'Select at least one person to split with.');
-      return;
-    }
 
-    final selectedMembers = detail.members.where((m) => _includedUserIds.contains(m.id)).toList();
+    final currency = detail.group.currency;
+    var totalCents = _parseCents(_amountCtrl.text);
     late Map<String, int> shareMap;
+    var adjCents = 0;
+    List<Map<String, dynamic>>? itemsPayload;
 
-    if (_splitType == 'equal') {
-      shareMap = calculateEqualSplits(totalCents, selectedMembers.map((m) => m.id).toList());
-    } else if (_splitType == 'exact') {
-      shareMap = {};
-      var sum = 0;
-      for (final m in selectedMembers) {
-        final val = double.tryParse(_exactCtrls[m.id]?.text.trim() ?? '') ?? 0;
+    if (_splitType == 'items') {
+      final builtItems = <ExpenseLineItem>[];
+      var itemsSubtotal = 0;
+      for (var i = 0; i < _itemDrafts.length; i++) {
+        final draft = _itemDrafts[i];
+        final name = draft.nameCtrl.text.trim();
+        final rawAmt = draft.amountCtrl.text.trim();
+        final itemCents = _parseCents(rawAmt);
+        if (name.isEmpty && rawAmt.isEmpty) continue;
+        if (name.isEmpty) {
+          setState(() => _error = 'Item #${i + 1} needs a name.');
+          return;
+        }
+        if (itemCents <= 0) {
+          setState(() => _error = 'Item "$name" must be greater than 0.');
+          return;
+        }
+        if (draft.sharedBy.isEmpty) {
+          setState(() => _error = 'Select at least one person for "$name".');
+          return;
+        }
+        itemsSubtotal += itemCents;
+        builtItems.add(
+          ExpenseLineItem(
+            name: name,
+            amountCents: itemCents,
+            sharedBy: draft.sharedBy.toList(),
+          ),
+        );
+      }
+      if (builtItems.isEmpty) {
+        setState(() => _error = 'Add at least one item for an itemized split.');
+        return;
+      }
+      adjCents = _adjustmentCentsValue();
+      totalCents = itemsSubtotal + adjCents;
+      if (totalCents <= 0) {
+        setState(() => _error = 'Items total plus tax/discount must be greater than 0.');
+        return;
+      }
+      _amountCtrl.text = (totalCents / 100.0).toStringAsFixed(2);
+      shareMap = calculateItemizedSplits(builtItems, adjustmentCents: adjCents);
+      itemsPayload = builtItems.map((it) => it.toJson()).toList();
+    } else {
+      if (totalCents <= 0) {
+        setState(() => _error = 'Please enter an amount greater than 0.');
+        return;
+      }
+      if (_includedUserIds.isEmpty) {
+        setState(() => _error = 'Select at least one person to split with.');
+        return;
+      }
+
+      final selectedMembers =
+          detail.members.where((m) => _includedUserIds.contains(m.id)).toList();
+
+      if (_splitType == 'equal') {
+        shareMap = calculateEqualSplits(totalCents, selectedMembers.map((m) => m.id).toList());
+      } else if (_splitType == 'exact') {
+        shareMap = {};
+        var sum = 0;
+        for (final m in selectedMembers) {
+          final val = double.tryParse(_exactCtrls[m.id]?.text.trim() ?? '') ?? 0;
+          if (val < 0) {
+            setState(() => _error = 'Amounts cannot be negative.');
+            return;
+          }
+          final cents = (val * 100).round();
+          if (cents > 0) shareMap[m.id] = cents;
+          sum += cents;
+        }
+        if (sum != totalCents) {
+          setState(() => _error =
+              'Exact amounts (${formatCents(sum, currency: currency)}) must equal ${formatCents(totalCents, currency: currency)}.');
+          return;
+        }
+      } else {
+        final pctMap = <String, double>{};
+        var pctSum = 0.0;
+        for (final m in selectedMembers) {
+          final pct = double.tryParse(_percentCtrls[m.id]?.text.trim() ?? '') ?? 0;
+          if (pct < 0) {
+            setState(() => _error = 'Percentages cannot be negative.');
+            return;
+          }
+          pctMap[m.id] = pct;
+          pctSum += pct;
+        }
+        if ((pctSum - 100.0).abs() > 0.5) {
+          setState(() => _error =
+              'Percentages must add up to 100% (currently ${pctSum.toStringAsFixed(1)}%).');
+          return;
+        }
+        shareMap = calculatePercentageSplits(totalCents, pctMap)
+          ..removeWhere((_, v) => v <= 0);
+      }
+    }
+
+    var primaryPaidBy = _paidBy ?? widget.currentUserId;
+    List<Map<String, dynamic>>? payersPayload;
+    var paidByDisplayName = detail.members
+            .where((m) => m.id == primaryPaidBy)
+            .firstOrNull
+            ?.name ??
+        'Member';
+
+    if (_multiPayer) {
+      final list = <Map<String, dynamic>>[];
+      var paidSum = 0;
+      var maxPaid = -1;
+      var topPayerName = 'Member';
+      for (final m in detail.members) {
+        final val = double.tryParse(_payerCtrls[m.id]?.text.trim() ?? '') ?? 0;
         if (val < 0) {
-          setState(() => _error = 'Amounts cannot be negative.');
+          setState(() => _error = 'Payer amounts cannot be negative.');
           return;
         }
         final cents = (val * 100).round();
-        if (cents > 0) shareMap[m.id] = cents;
-        sum += cents;
-      }
-      if (sum != totalCents) {
-        final currency = detail.group.currency;
-        setState(() => _error =
-            'Exact amounts (${formatCents(sum, currency: currency)}) must equal ${formatCents(totalCents, currency: currency)}.');
-        return;
-      }
-    } else {
-      final pctMap = <String, double>{};
-      var pctSum = 0.0;
-      for (final m in selectedMembers) {
-        final pct = double.tryParse(_percentCtrls[m.id]?.text.trim() ?? '') ?? 0;
-        if (pct < 0) {
-          setState(() => _error = 'Percentages cannot be negative.');
-          return;
+        if (cents > 0) {
+          list.add({'userId': m.id, 'paidCents': cents});
+          paidSum += cents;
+          if (cents > maxPaid) {
+            maxPaid = cents;
+            primaryPaidBy = m.id;
+            topPayerName = m.name;
+          }
         }
-        pctMap[m.id] = pct;
-        pctSum += pct;
       }
-      if ((pctSum - 100.0).abs() > 0.5) {
-        setState(() =>
-            _error = 'Percentages must add up to 100% (currently ${pctSum.toStringAsFixed(1)}%).');
+      if (list.isEmpty || paidSum != totalCents) {
+        setState(() => _error =
+            'Payer amounts (${formatCents(paidSum, currency: currency)}) must equal total ${formatCents(totalCents, currency: currency)}.');
         return;
       }
-      shareMap = calculatePercentageSplits(totalCents, pctMap)
-        ..removeWhere((_, v) => v <= 0);
+      payersPayload = list;
+      paidByDisplayName =
+          list.length > 1 ? '$topPayerName + ${list.length - 1}' : topPayerName;
     }
 
     setState(() {
@@ -382,8 +592,11 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
           expenseId: existing.id,
           description: description,
           amountCents: totalCents,
-          paidBy: _paidBy ?? widget.currentUserId,
+          paidBy: primaryPaidBy,
+          payers: payersPayload,
           splitType: _splitType,
+          adjustmentCents: adjCents,
+          items: itemsPayload,
           category: _category,
           expenseDate: existing.expenseDate.isNotEmpty
               ? existing.expenseDate
@@ -406,8 +619,11 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
             groupId: detail.group.id,
             description: description,
             amountCents: totalCents,
-            paidBy: _paidBy ?? widget.currentUserId,
+            paidBy: primaryPaidBy,
+            payers: payersPayload,
             splitType: _splitType,
+            adjustmentCents: adjCents,
+            items: itemsPayload,
             category: _category,
             expenseDate: DateTime.now().toIso8601String().substring(0, 10),
             splits: splitsPayload,
@@ -417,9 +633,6 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
           );
         } on ApiException catch (e) {
           if (e.statusCode == 0 && widget.prefillRecurringBill == null) {
-            final payerMember = detail.members
-                .where((m) => m.id == (_paidBy ?? widget.currentUserId))
-                .firstOrNull;
             await ref.read(offlineQueueServiceProvider).enqueueExpense(
                   QueuedExpenseMutation(
                     localId: clientMutationId,
@@ -428,9 +641,12 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                     groupName: detail.group.name,
                     description: description,
                     amountCents: totalCents,
-                    paidBy: _paidBy ?? widget.currentUserId,
-                    paidByName: payerMember?.name ?? 'Member',
+                    paidBy: primaryPaidBy,
+                    paidByName: paidByDisplayName,
+                    payers: payersPayload,
                     splitType: _splitType,
+                    adjustmentCents: adjCents,
+                    items: itemsPayload,
                     category: _category,
                     expenseDate: DateTime.now().toIso8601String().substring(0, 10),
                     splits: splitsPayload,
@@ -981,30 +1197,116 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                           ),
                         ),
                         const SizedBox(height: 18),
-                        Row(
-                          children: [
-                            if (!widget.lockGroup) ...[
+                        if (!_multiPayer)
+                          Row(
+                            children: [
+                              if (!widget.lockGroup) ...[
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Group / Circle',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: colors.textSecondary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      DropdownButtonFormField<String>(
+                                        value: _groupId,
+                                        isExpanded: true,
+                                        decoration: InputDecoration(
+                                          filled: true,
+                                          fillColor: colors.inputFill,
+                                          contentPadding: const EdgeInsets.symmetric(
+                                              horizontal: 12, vertical: 10),
+                                          border: OutlineInputBorder(
+                                            borderRadius: BorderRadius.circular(14),
+                                            borderSide: BorderSide(color: colors.border),
+                                          ),
+                                          enabledBorder: OutlineInputBorder(
+                                            borderRadius: BorderRadius.circular(14),
+                                            borderSide: BorderSide(color: colors.border),
+                                          ),
+                                        ),
+                                        items: widget.groups
+                                            .map((g) => DropdownMenuItem(
+                                                  value: g.id,
+                                                  child: Text(
+                                                    '${g.isCircle ? '🔄' : groupEmojiFor(g.name, g.id)} ${g.name}',
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: const TextStyle(fontSize: 13),
+                                                  ),
+                                                ))
+                                            .toList(),
+                                        onChanged: (_isEditing || widget.prefillRecurringBill != null)
+                                            ? null
+                                            : (v) {
+                                                if (v != null && v != _groupId) {
+                                                  setState(() {
+                                                    _groupId = v;
+                                                    _seededForGroupId = null;
+                                                  });
+                                                }
+                                              },
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                              ],
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      'Group / Circle',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: colors.textSecondary,
-                                      ),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          'Paid by',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: colors.textSecondary,
+                                          ),
+                                        ),
+                                        if (activeDetail.members.length > 1)
+                                          GestureDetector(
+                                            onTap: () {
+                                              setState(() {
+                                                _multiPayer = true;
+                                                final assigned =
+                                                    _assignedPayersCents(activeDetail.members);
+                                                if (assigned == 0 && totalCents > 0) {
+                                                  final pid =
+                                                      _paidBy ?? activeDetail.members.first.id;
+                                                  _payerCtrls[pid]?.text =
+                                                      (totalCents / 100.0).toStringAsFixed(2);
+                                                }
+                                              });
+                                            },
+                                            child: Text(
+                                              '+ Multi-payer',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w700,
+                                                color: accentColor,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                     const SizedBox(height: 6),
                                     DropdownButtonFormField<String>(
-                                      value: _groupId,
+                                      value: _paidBy ?? activeDetail.members.first.id,
                                       isExpanded: true,
                                       decoration: InputDecoration(
                                         filled: true,
                                         fillColor: colors.inputFill,
-                                        contentPadding:
-                                            const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                        contentPadding: const EdgeInsets.symmetric(
+                                            horizontal: 12, vertical: 10),
                                         border: OutlineInputBorder(
                                           borderRadius: BorderRadius.circular(14),
                                           borderSide: BorderSide(color: colors.border),
@@ -1014,81 +1316,233 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                                           borderSide: BorderSide(color: colors.border),
                                         ),
                                       ),
-                                      items: widget.groups
-                                          .map((g) => DropdownMenuItem(
-                                                value: g.id,
+                                      items: activeDetail.members
+                                          .map((m) => DropdownMenuItem(
+                                                value: m.id,
                                                 child: Text(
-                                                  '${g.isCircle ? '🔄' : groupEmojiFor(g.name, g.id)} ${g.name}',
+                                                  m.id == widget.currentUserId
+                                                      ? 'You'
+                                                      : m.shortName,
                                                   overflow: TextOverflow.ellipsis,
                                                   style: const TextStyle(fontSize: 13),
                                                 ),
                                               ))
                                           .toList(),
-                                      onChanged: (_isEditing || widget.prefillRecurringBill != null)
-                                          ? null
-                                          : (v) {
-                                              if (v != null && v != _groupId) {
-                                                setState(() {
-                                                  _groupId = v;
-                                                  _seededForGroupId = null;
-                                                });
-                                              }
-                                            },
+                                      onChanged: (v) {
+                                        if (v != null) setState(() => _paidBy = v);
+                                      },
                                     ),
                                   ],
                                 ),
                               ),
-                              const SizedBox(width: 12),
                             ],
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Paid by',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      color: colors.textSecondary,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  DropdownButtonFormField<String>(
-                                    value: _paidBy ?? activeDetail.members.first.id,
-                                    isExpanded: true,
-                                    decoration: InputDecoration(
-                                      filled: true,
-                                      fillColor: colors.inputFill,
-                                      contentPadding:
-                                          const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                      border: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(14),
-                                        borderSide: BorderSide(color: colors.border),
-                                      ),
-                                      enabledBorder: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(14),
-                                        borderSide: BorderSide(color: colors.border),
-                                      ),
-                                    ),
-                                    items: activeDetail.members
-                                        .map((m) => DropdownMenuItem(
-                                              value: m.id,
-                                              child: Text(
-                                                m.id == widget.currentUserId ? 'You' : m.shortName,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(fontSize: 13),
-                                              ),
-                                            ))
-                                        .toList(),
-                                    onChanged: (v) {
-                                      if (v != null) setState(() => _paidBy = v);
+                          )
+                        else ...[
+                          if (!widget.lockGroup) ...[
+                            Text(
+                              'Group / Circle',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            DropdownButtonFormField<String>(
+                              value: _groupId,
+                              isExpanded: true,
+                              decoration: InputDecoration(
+                                filled: true,
+                                fillColor: colors.inputFill,
+                                contentPadding:
+                                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  borderSide: BorderSide(color: colors.border),
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  borderSide: BorderSide(color: colors.border),
+                                ),
+                              ),
+                              items: widget.groups
+                                  .map((g) => DropdownMenuItem(
+                                        value: g.id,
+                                        child: Text(
+                                          '${g.isCircle ? '🔄' : groupEmojiFor(g.name, g.id)} ${g.name}',
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 13),
+                                        ),
+                                      ))
+                                  .toList(),
+                              onChanged: (_isEditing || widget.prefillRecurringBill != null)
+                                  ? null
+                                  : (v) {
+                                      if (v != null && v != _groupId) {
+                                        setState(() {
+                                          _groupId = v;
+                                          _seededForGroupId = null;
+                                        });
+                                      }
                                     },
+                            ),
+                            const SizedBox(height: 14),
+                          ],
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Paid by (Multiple People)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.textSecondary,
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () {
+                                  setState(() {
+                                    var bestId = _paidBy ?? activeDetail.members.first.id;
+                                    var bestAmt = -1;
+                                    for (final m in activeDetail.members) {
+                                      final c = _parseCents(_payerCtrls[m.id]?.text ?? '');
+                                      if (c > bestAmt) {
+                                        bestAmt = c;
+                                        bestId = m.id;
+                                      }
+                                    }
+                                    _paidBy = bestId;
+                                    _multiPayer = false;
+                                  });
+                                },
+                                style: TextButton.styleFrom(
+                                  foregroundColor: accentColor,
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                child: const Text(
+                                  'Single payer',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Builder(builder: (_) {
+                            final assigned = _assignedPayersCents(activeDetail.members);
+                            final diff = totalCents - assigned;
+                            final balanced = totalCents > 0 && diff == 0;
+                            return Container(
+                              decoration: BoxDecoration(
+                                color: colors.cardAlt,
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(color: colors.border),
+                              ),
+                              child: Column(
+                                children: [
+                                  for (var i = 0; i < activeDetail.members.length; i++) ...[
+                                    if (i > 0) Divider(height: 1, color: colors.divider),
+                                    Builder(builder: (_) {
+                                      final m = activeDetail.members[i];
+                                      return Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 14, vertical: 9),
+                                        child: Row(
+                                          children: [
+                                            UserAvatar(
+                                              userId: m.id,
+                                              name: m.name,
+                                              avatarBytes: m.avatarBytes,
+                                              size: 32,
+                                              radius: 10,
+                                              fontSize: 11,
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: Text(
+                                                m.id == widget.currentUserId
+                                                    ? '${m.name} (You)'
+                                                    : m.name,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: colors.textPrimary,
+                                                ),
+                                              ),
+                                            ),
+                                            SizedBox(
+                                              width: 112,
+                                              child: TextField(
+                                                controller: _payerCtrls[m.id],
+                                                keyboardType:
+                                                    const TextInputType.numberWithOptions(
+                                                        decimal: true),
+                                                onChanged: (_) => setState(() {}),
+                                                textAlign: TextAlign.right,
+                                                style: const TextStyle(
+                                                    fontSize: 13, fontWeight: FontWeight.w700),
+                                                decoration: InputDecoration(
+                                                  prefixText: symbol,
+                                                  filled: true,
+                                                  fillColor: colors.card,
+                                                  isDense: true,
+                                                  contentPadding: const EdgeInsets.symmetric(
+                                                      horizontal: 10, vertical: 8),
+                                                  border: OutlineInputBorder(
+                                                    borderRadius: BorderRadius.circular(12),
+                                                    borderSide:
+                                                        BorderSide(color: colors.border),
+                                                  ),
+                                                  enabledBorder: OutlineInputBorder(
+                                                    borderRadius: BorderRadius.circular(12),
+                                                    borderSide:
+                                                        BorderSide(color: colors.border),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    }),
+                                  ],
+                                  Divider(height: 1, color: colors.divider),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 14, vertical: 10),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          'Paid total: ${formatCents(assigned, currency: currency)}',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: colors.textSecondary,
+                                          ),
+                                        ),
+                                        Text(
+                                          balanced
+                                              ? '✓ Matches bill'
+                                              : (diff > 0
+                                                  ? '${formatCents(diff, currency: currency)} left'
+                                                  : '${formatCents(diff.abs(), currency: currency)} over'),
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                            color: balanced
+                                                ? AppPalette.emerald600
+                                                : AppPalette.amber600,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ],
                               ),
-                            ),
-                          ],
-                        ),
+                            );
+                          }),
+                        ],
                         if (isCircle)
                           Builder(builder: (_) {
                             final selectedPayerId = _paidBy ?? activeDetail.members.first.id;
@@ -1124,7 +1578,8 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                           }),
                         const SizedBox(height: 20),
 
-                        // Step 1: Select Users Involved
+                        // Step 1: Select Users Involved (hidden in Items mode since each item picks its own members)
+                        if (_splitType != 'items') ...[
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
@@ -1274,6 +1729,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                           }).toList(),
                         ),
                         const SizedBox(height: 20),
+                        ],
 
                         // Step 2: Split Share Method
                         Row(
@@ -1319,7 +1775,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                           child: Row(
                             children: [
                               _SplitTab(
-                                label: 'Equal Share',
+                                label: 'Equal',
                                 active: _splitType == 'equal',
                                 onTap: () => setState(() {
                                   _splitType = 'equal';
@@ -1327,7 +1783,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                                 }),
                               ),
                               _SplitTab(
-                                label: 'Number Share',
+                                label: 'Exact',
                                 active: _splitType == 'exact',
                                 onTap: () => setState(() {
                                   _splitType = 'exact';
@@ -1335,47 +1791,68 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
                                 }),
                               ),
                               _SplitTab(
-                                label: '% Share',
+                                label: '%',
                                 active: _splitType == 'percentage',
                                 onTap: () => setState(() {
                                   _splitType = 'percentage';
                                   _error = null;
                                 }),
                               ),
+                              _SplitTab(
+                                label: 'Items',
+                                active: _splitType == 'items',
+                                onTap: () => setState(() {
+                                  _splitType = 'items';
+                                  _error = null;
+                                  if (_itemsSubtotalCents() > 0) {
+                                    _syncTotalFromItems();
+                                  }
+                                }),
+                              ),
                             ],
                           ),
                         ),
                         const SizedBox(height: 12),
-                        Container(
-                          decoration: BoxDecoration(
-                            color: colors.cardAlt,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(color: colors.border),
-                          ),
-                          child: selectedMembers.isEmpty
-                              ? Padding(
-                                  padding: const EdgeInsets.all(16),
-                                  child: Text(
-                                    'Select at least one user above to calculate their share.',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(fontSize: 12, color: colors.textMuted),
-                                  ),
-                                )
-                              : Column(
-                                  children: [
-                                    for (var i = 0; i < selectedMembers.length; i++) ...[
-                                      if (i > 0) Divider(height: 1, color: colors.divider),
-                                      _buildMemberRow(
-                                        selectedMembers[i],
-                                        currency,
-                                        symbol,
-                                        totalCents,
-                                        accentColor,
-                                      ),
+                        if (_splitType == 'items')
+                          _buildItemizedSplitCard(
+                            activeDetail,
+                            currency,
+                            symbol,
+                            accentColor,
+                            accentBg,
+                            accentText,
+                          )
+                        else
+                          Container(
+                            decoration: BoxDecoration(
+                              color: colors.cardAlt,
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(color: colors.border),
+                            ),
+                            child: selectedMembers.isEmpty
+                                ? Padding(
+                                    padding: const EdgeInsets.all(16),
+                                    child: Text(
+                                      'Select at least one user above to calculate their share.',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(fontSize: 12, color: colors.textMuted),
+                                    ),
+                                  )
+                                : Column(
+                                    children: [
+                                      for (var i = 0; i < selectedMembers.length; i++) ...[
+                                        if (i > 0) Divider(height: 1, color: colors.divider),
+                                        _buildMemberRow(
+                                          selectedMembers[i],
+                                          currency,
+                                          symbol,
+                                          totalCents,
+                                          accentColor,
+                                        ),
+                                      ],
                                     ],
-                                  ],
-                                ),
-                        ),
+                                  ),
+                          ),
 
                         // Step 3: Schedule / Recurring Bill Reminder (One-time / Weekly / Monthly)
                         if (!_isEditing && widget.prefillRecurringBill == null) ...[
@@ -1600,6 +2077,381 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildItemizedSplitCard(
+    GroupDetail detail,
+    String currency,
+    String symbol,
+    Color accentColor,
+    Color accentBg,
+    Color accentText,
+  ) {
+    final colors = AppColors.of(context);
+    final members = detail.members;
+    final itemsSubtotal = _itemsSubtotalCents();
+    final adjCents = _adjustmentCentsValue();
+    final computedTotal = itemsSubtotal + adjCents;
+    final previewItems = _buildPreviewLineItems();
+    final previewShares = previewItems.isNotEmpty && computedTotal > 0
+        ? calculateItemizedSplits(previewItems, adjustmentCents: adjCents)
+        : <String, int>{};
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var idx = 0; idx < _itemDrafts.length; idx++) ...[
+          if (idx > 0) const SizedBox(height: 10),
+          Builder(builder: (_) {
+            final draft = _itemDrafts[idx];
+            final itemCents = _parseCents(draft.amountCtrl.text);
+            final allSelected =
+                members.isNotEmpty && members.every((m) => draft.sharedBy.contains(m.id));
+            final perHeadCents = (itemCents > 0 && draft.sharedBy.isNotEmpty)
+                ? (itemCents ~/ draft.sharedBy.length)
+                : 0;
+            return Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: colors.cardAlt,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: colors.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: TextField(
+                          controller: draft.nameCtrl,
+                          textCapitalization: TextCapitalization.sentences,
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                          decoration: InputDecoration(
+                            hintText: 'Item #${idx + 1} (e.g. Pizza)',
+                            filled: true,
+                            fillColor: colors.card,
+                            isDense: true,
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide(color: colors.border),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide(color: colors.border),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          controller: draft.amountCtrl,
+                          keyboardType:
+                              const TextInputType.numberWithOptions(decimal: true),
+                          textAlign: TextAlign.right,
+                          onChanged: (_) => setState(() {
+                            _syncTotalFromItems();
+                          }),
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                          decoration: InputDecoration(
+                            prefixText: symbol,
+                            hintText: '0.00',
+                            filled: true,
+                            fillColor: colors.card,
+                            isDense: true,
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide(color: colors.border),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide(color: colors.border),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (_itemDrafts.length > 1) ...[
+                        const SizedBox(width: 4),
+                        IconButton(
+                          onPressed: () {
+                            setState(() {
+                              final removed = _itemDrafts.removeAt(idx);
+                              removed.dispose();
+                              _syncTotalFromItems();
+                            });
+                          },
+                          icon: Icon(Icons.delete_outline_rounded,
+                              size: 19, color: colors.textMuted),
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Shared by (${draft.sharedBy.length}/${members.length})',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: colors.textMuted,
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          if (perHeadCents > 0)
+                            Text(
+                              '${formatCents(perHeadCents, currency: currency)} / ea',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: accentColor,
+                              ),
+                            ),
+                          const SizedBox(width: 8),
+                          GestureDetector(
+                            onTap: () {
+                              setState(() {
+                                if (allSelected) {
+                                  draft.sharedBy.clear();
+                                } else {
+                                  draft.sharedBy.addAll(members.map((m) => m.id));
+                                }
+                              });
+                            },
+                            child: Text(
+                              allSelected ? 'None' : 'All',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: accentColor,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: members.map((m) {
+                      final picked = draft.sharedBy.contains(m.id);
+                      return InkWell(
+                        onTap: () {
+                          setState(() {
+                            if (picked) {
+                              draft.sharedBy.remove(m.id);
+                            } else {
+                              draft.sharedBy.add(m.id);
+                            }
+                          });
+                        },
+                        borderRadius: BorderRadius.circular(12),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: picked ? accentColor : colors.card,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: picked ? accentColor : colors.border,
+                            ),
+                          ),
+                          child: Text(
+                            m.id == widget.currentUserId ? 'You' : m.shortName,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: picked ? Colors.white : colors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          onPressed: () {
+            setState(() {
+              _itemDrafts.add(
+                _ItemDraft(sharedBy: members.map((m) => m.id).toSet()),
+              );
+            });
+          },
+          icon: const Icon(Icons.add_rounded, size: 18),
+          label: const Text('Add Another Item'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: accentColor,
+            side: BorderSide(color: accentColor.withOpacity(0.5)),
+            padding: const EdgeInsets.symmetric(vertical: 11),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: colors.cardAlt,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: colors.border),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Tax / Tip / Discount',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        ChoiceChip(
+                          label: const Text('+ Tax/Tip', style: TextStyle(fontSize: 11)),
+                          selected: !_adjustmentIsDiscount,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) {
+                            setState(() {
+                              _adjustmentIsDiscount = false;
+                              _syncTotalFromItems();
+                            });
+                          },
+                        ),
+                        const SizedBox(width: 6),
+                        ChoiceChip(
+                          label: const Text('- Discount', style: TextStyle(fontSize: 11)),
+                          selected: _adjustmentIsDiscount,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) {
+                            setState(() {
+                              _adjustmentIsDiscount = true;
+                              _syncTotalFromItems();
+                            });
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 105,
+                child: TextField(
+                  controller: _adjustmentCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  textAlign: TextAlign.right,
+                  onChanged: (_) => setState(() {
+                    _syncTotalFromItems();
+                  }),
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  decoration: InputDecoration(
+                    prefixText: '${_adjustmentIsDiscount ? '-' : '+'}$symbol',
+                    hintText: '0.00',
+                    filled: true,
+                    fillColor: colors.card,
+                    isDense: true,
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: colors.border),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: colors.border),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (previewShares.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: accentBg,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: colors.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Itemized Bill Total',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: accentText,
+                      ),
+                    ),
+                    Text(
+                      formatCents(computedTotal, currency: currency),
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: accentText,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final m in members.where((m) => (previewShares[m.id] ?? 0) > 0))
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: colors.card,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '${m.id == widget.currentUserId ? 'You' : m.shortName}: ${formatCents(previewShares[m.id] ?? 0, currency: currency)}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
     );
   }
 

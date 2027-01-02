@@ -10,6 +10,8 @@ import {
 import { computeMemberBalances, simplifyDebts, simplifyDebtsByFamily } from './balances';
 import {
   Env,
+  ExpenseItemRow,
+  ExpensePayerRow,
   ExpenseRow,
   ExpenseSplitRow,
   GroupRow,
@@ -269,6 +271,66 @@ async function getGroupAccess(
   return { group, isMember };
 }
 
+function computeItemizedSplits(
+  items: Array<{ name: string; amountCents: number; sharedBy: string[] }>,
+  adjustmentCents: number
+): Array<{ userId: string; shareCents: number }> {
+  const subtotalByUser = new Map<string, number>();
+  let itemsSubtotal = 0;
+
+  for (const item of items) {
+    const uniqueUsers = Array.from(new Set(item.sharedBy));
+    if (uniqueUsers.length === 0) continue;
+    itemsSubtotal += item.amountCents;
+    const base = Math.floor(item.amountCents / uniqueUsers.length);
+    let rem = item.amountCents % uniqueUsers.length;
+    for (const uid of uniqueUsers) {
+      const share = base + (rem > 0 ? 1 : 0);
+      if (rem > 0) rem--;
+      subtotalByUser.set(uid, (subtotalByUser.get(uid) ?? 0) + share);
+    }
+  }
+
+  const finalByUser = new Map(subtotalByUser);
+  if (adjustmentCents !== 0 && itemsSubtotal > 0) {
+    const entries = Array.from(subtotalByUser.entries())
+      .filter(([, sub]) => sub > 0)
+      .map(([userId, sub]) => {
+        const exact = (adjustmentCents * sub) / itemsSubtotal;
+        const baseAdj = Math.trunc(exact);
+        return {
+          userId,
+          sub,
+          adj: baseAdj,
+          frac: Math.abs(exact - baseAdj),
+        };
+      });
+
+    let remaining = adjustmentCents - entries.reduce((acc, e) => acc + e.adj, 0);
+    const byFrac = [...entries].sort((a, b) => b.frac - a.frac);
+    const step = remaining > 0 ? 1 : -1;
+    let idx = 0;
+    let guard = 0;
+    while (remaining !== 0 && byFrac.length > 0 && guard < byFrac.length * 4) {
+      const target = byFrac[idx % byFrac.length];
+      if (step > 0 || target.sub + target.adj > 0) {
+        target.adj += step;
+        remaining -= step;
+      }
+      idx++;
+      guard++;
+    }
+
+    for (const e of entries) {
+      finalByUser.set(e.userId, Math.max(0, e.sub + e.adj));
+    }
+  }
+
+  return Array.from(finalByUser.entries())
+    .filter(([, shareCents]) => shareCents > 0)
+    .map(([userId, shareCents]) => ({ userId, shareCents }));
+}
+
 async function parseAndValidateExpense(
   request: Request,
   db: D1Database,
@@ -279,7 +341,12 @@ async function parseAndValidateExpense(
       description: string;
       amountCents: number;
       paidBy: string;
-      splitType: 'equal' | 'exact' | 'percentage';
+      payers: Array<{ userId: string; paidCents: number }>;
+      splitType: 'equal' | 'exact' | 'percentage' | 'items';
+      storageSplitType: 'equal' | 'exact' | 'percentage';
+      splitMode: 'items' | null;
+      adjustmentCents: number;
+      items: Array<{ name: string; amountCents: number; sharedBy: string[] }>;
       category: string;
       expenseDate: string;
       splits: Array<{ userId: string; shareCents: number }>;
@@ -292,7 +359,10 @@ async function parseAndValidateExpense(
     description?: string;
     amountCents?: number;
     paidBy?: string;
-    splitType?: 'equal' | 'exact' | 'percentage';
+    payers?: Array<{ userId: string; paidCents: number }>;
+    splitType?: 'equal' | 'exact' | 'percentage' | 'items';
+    adjustmentCents?: number;
+    items?: Array<{ name?: string; amountCents?: number; sharedBy?: string[] }>;
     category?: string;
     expenseDate?: string;
     splits?: Array<{ userId: string; shareCents: number }>;
@@ -302,23 +372,19 @@ async function parseAndValidateExpense(
   }>(request);
 
   const description = body?.description?.trim() ?? '';
-  const amountCents = Math.round(body?.amountCents ?? 0);
-  const paidBy = body?.paidBy ?? '';
+  let amountCents = Math.round(body?.amountCents ?? 0);
+  let paidBy = body?.paidBy ?? '';
   const splitType = body?.splitType ?? 'equal';
   const category = body?.category?.trim() || 'Other';
   const expenseDate = body?.expenseDate?.trim() || new Date().toISOString().slice(0, 10);
-  const splits = body?.splits ?? [];
+  const rawSplits = body?.splits ?? [];
+  const rawPayers = body?.payers ?? [];
+  const rawItems = body?.items ?? [];
+  const adjustmentCents = Math.round(body?.adjustmentCents ?? 0);
 
   if (!description) return { error: 'Description is required.' };
-  if (amountCents <= 0) return { error: 'Amount must be greater than zero.' };
-  if (!['equal', 'exact', 'percentage'].includes(splitType)) {
+  if (!['equal', 'exact', 'percentage', 'items'].includes(splitType)) {
     return { error: 'Invalid split type.' };
-  }
-  if (!(await isGroupMember(db, groupId, paidBy))) {
-    return { error: 'Payer must be a member of the group.' };
-  }
-  if (splits.length === 0) {
-    return { error: 'At least one split participant is required.' };
   }
 
   const memberRows = await db
@@ -327,18 +393,100 @@ async function parseAndValidateExpense(
     .all<{ user_id: string }>();
   const memberSet = new Set(memberRows.results.map((r) => r.user_id));
 
-  let splitSum = 0;
-  for (const s of splits) {
-    if (!memberSet.has(s.userId)) {
-      return { error: 'All split participants must be members of the group.' };
+  let items: Array<{ name: string; amountCents: number; sharedBy: string[] }> = [];
+  let splits: Array<{ userId: string; shareCents: number }> = [];
+
+  if (splitType === 'items') {
+    if (!Array.isArray(rawItems) || rawItems.length === 0) {
+      return { error: 'Add at least one item for an itemized split.' };
     }
-    if (!Number.isInteger(s.shareCents) || s.shareCents < 0) {
-      return { error: 'Split shares must be non-negative integer cents.' };
+    let itemsSubtotal = 0;
+    for (const rawItem of rawItems) {
+      const itemName = (rawItem?.name ?? '').trim();
+      const itemCents = Math.round(rawItem?.amountCents ?? 0);
+      const sharedBy = Array.from(new Set((rawItem?.sharedBy ?? []).filter(Boolean)));
+      if (!itemName) {
+        return { error: 'Every item needs a name.' };
+      }
+      if (!Number.isInteger(itemCents) || itemCents <= 0) {
+        return { error: `Item "${itemName}" must have an amount greater than zero.` };
+      }
+      if (sharedBy.length === 0) {
+        return { error: `Select at least one person for "${itemName}".` };
+      }
+      for (const uid of sharedBy) {
+        if (!memberSet.has(uid)) {
+          return { error: 'All item participants must be members of the group.' };
+        }
+      }
+      itemsSubtotal += itemCents;
+      items.push({ name: itemName, amountCents: itemCents, sharedBy });
     }
-    splitSum += s.shareCents;
+    const expectedTotal = itemsSubtotal + adjustmentCents;
+    if (expectedTotal <= 0) {
+      return { error: 'Items total plus tax/discount must be greater than zero.' };
+    }
+    if (amountCents <= 0) {
+      amountCents = expectedTotal;
+    } else if (amountCents !== expectedTotal) {
+      return {
+        error: `Items + tax/discount (${expectedTotal}) must equal total amount (${amountCents}).`,
+      };
+    }
+    splits = computeItemizedSplits(items, adjustmentCents);
+  } else {
+    if (amountCents <= 0) return { error: 'Amount must be greater than zero.' };
+    if (rawSplits.length === 0) {
+      return { error: 'At least one split participant is required.' };
+    }
+    let splitSum = 0;
+    for (const s of rawSplits) {
+      if (!memberSet.has(s.userId)) {
+        return { error: 'All split participants must be members of the group.' };
+      }
+      if (!Number.isInteger(s.shareCents) || s.shareCents < 0) {
+        return { error: 'Split shares must be non-negative integer cents.' };
+      }
+      splitSum += s.shareCents;
+      splits.push({ userId: s.userId, shareCents: s.shareCents });
+    }
+    if (splitSum !== amountCents) {
+      return { error: `Split shares (${splitSum}) must equal total amount (${amountCents}).` };
+    }
   }
-  if (splitSum !== amountCents) {
-    return { error: `Split shares (${splitSum}) must equal total amount (${amountCents}).` };
+
+  let payers: Array<{ userId: string; paidCents: number }> = [];
+  if (Array.isArray(rawPayers) && rawPayers.length > 0) {
+    const payerAgg = new Map<string, number>();
+    let paidSum = 0;
+    for (const p of rawPayers) {
+      const uid = (p?.userId ?? '').trim();
+      const paidCents = Math.round(p?.paidCents ?? 0);
+      if (!uid || !memberSet.has(uid)) {
+        return { error: 'All payers must be members of the group.' };
+      }
+      if (!Number.isInteger(paidCents) || paidCents < 0) {
+        return { error: 'Payer amounts must be non-negative integer cents.' };
+      }
+      if (paidCents > 0) {
+        payerAgg.set(uid, (payerAgg.get(uid) ?? 0) + paidCents);
+        paidSum += paidCents;
+      }
+    }
+    if (payerAgg.size === 0 || paidSum !== amountCents) {
+      return { error: `Payer amounts (${paidSum}) must equal total amount (${amountCents}).` };
+    }
+    payers = Array.from(payerAgg.entries()).map(([userId, paidCents]) => ({
+      userId,
+      paidCents,
+    }));
+    const sorted = [...payers].sort((a, b) => b.paidCents - a.paidCents);
+    paidBy = sorted[0].userId;
+  } else {
+    if (!memberSet.has(paidBy)) {
+      return { error: 'Payer must be a member of the group.' };
+    }
+    payers = [{ userId: paidBy, paidCents: amountCents }];
   }
 
   let recurring: { frequency: 'weekly' | 'monthly'; scheduleRule: string } | null = null;
@@ -354,11 +502,20 @@ async function parseAndValidateExpense(
     recurring = { frequency: freq, scheduleRule: rule };
   }
 
+  const storageSplitType: 'equal' | 'exact' | 'percentage' =
+    splitType === 'items' ? 'exact' : splitType;
+  const splitMode: 'items' | null = splitType === 'items' ? 'items' : null;
+
   return {
     description,
     amountCents,
     paidBy,
+    payers,
     splitType,
+    storageSplitType,
+    splitMode,
+    adjustmentCents,
+    items,
     category,
     expenseDate,
     splits,
@@ -419,13 +576,30 @@ async function loadGroupDetails(db: D1Database, groupId: string) {
   const expenses = expensesRes.results;
 
   let splits: ExpenseSplitRow[] = [];
+  let expensePayers: ExpensePayerRow[] = [];
+  let expenseItems: ExpenseItemRow[] = [];
   if (expenses.length > 0) {
     const placeholders = expenses.map(() => '?').join(', ');
-    const splitsRes = await db
-      .prepare(`SELECT * FROM expense_splits WHERE expense_id IN (${placeholders})`)
-      .bind(...expenses.map((e) => e.id))
-      .all<ExpenseSplitRow>();
+    const expenseIds = expenses.map((e) => e.id);
+    const [splitsRes, payersRes, itemsRes] = await Promise.all([
+      db
+        .prepare(`SELECT * FROM expense_splits WHERE expense_id IN (${placeholders})`)
+        .bind(...expenseIds)
+        .all<ExpenseSplitRow>(),
+      db
+        .prepare(`SELECT * FROM expense_payers WHERE expense_id IN (${placeholders})`)
+        .bind(...expenseIds)
+        .all<ExpensePayerRow>(),
+      db
+        .prepare(
+          `SELECT * FROM expense_items WHERE expense_id IN (${placeholders}) ORDER BY sort_order ASC`
+        )
+        .bind(...expenseIds)
+        .all<ExpenseItemRow>(),
+    ]);
     splits = splitsRes.results;
+    expensePayers = payersRes.results;
+    expenseItems = itemsRes.results;
   }
 
   const settlementsRes = await db
@@ -438,7 +612,7 @@ async function loadGroupDetails(db: D1Database, groupId: string) {
     .all<SettlementRow>();
   const settlements = settlementsRes.results;
 
-  const balances = computeMemberBalances(members, expenses, splits, settlements);
+  const balances = computeMemberBalances(members, expenses, splits, settlements, expensePayers);
   const isFamilyTrip = group.group_type !== 'circle' && group.trip_mode === 'family';
   const simplifiedDebts = isFamilyTrip
     ? simplifyDebtsByFamily(balances, members, group.created_by)
@@ -451,24 +625,77 @@ async function loadGroupDetails(db: D1Database, groupId: string) {
     list.push(s);
     splitsByExpense.set(s.expense_id, list);
   }
+  const payersByExpense = new Map<string, ExpensePayerRow[]>();
+  for (const p of expensePayers) {
+    const list = payersByExpense.get(p.expense_id) ?? [];
+    list.push(p);
+    payersByExpense.set(p.expense_id, list);
+  }
+  const itemsByExpense = new Map<string, ExpenseItemRow[]>();
+  for (const it of expenseItems) {
+    const list = itemsByExpense.get(it.expense_id) ?? [];
+    list.push(it);
+    itemsByExpense.set(it.expense_id, list);
+  }
 
-  const enrichedExpenses = expenses.map((e) => ({
-    id: e.id,
-    groupId: e.group_id,
-    description: e.description,
-    amountCents: e.amount_cents,
-    paidBy: e.paid_by,
-    paidByName: memberNameById.get(e.paid_by) ?? 'Unknown',
-    splitType: e.split_type,
-    category: e.category,
-    expenseDate: e.expense_date,
-    createdAt: e.created_at,
-    splits: (splitsByExpense.get(e.id) ?? []).map((s) => ({
-      userId: s.user_id,
-      userName: memberNameById.get(s.user_id) ?? 'Unknown',
-      shareCents: s.share_cents,
-    })),
-  }));
+  const enrichedExpenses = expenses.map((e) => {
+    const rawPayers = payersByExpense.get(e.id) ?? [];
+    const payers =
+      rawPayers.length > 0
+        ? rawPayers.map((p) => ({
+            userId: p.user_id,
+            userName: memberNameById.get(p.user_id) ?? 'Unknown',
+            paidCents: p.paid_cents,
+          }))
+        : [
+            {
+              userId: e.paid_by,
+              userName: memberNameById.get(e.paid_by) ?? 'Unknown',
+              paidCents: e.amount_cents,
+            },
+          ];
+    const primaryName = payers[0]?.userName ?? (memberNameById.get(e.paid_by) ?? 'Unknown');
+    const paidByName =
+      payers.length > 1 ? `${primaryName} + ${payers.length - 1}` : primaryName;
+    const rawItems = itemsByExpense.get(e.id) ?? [];
+    const items = rawItems.map((it) => {
+      let sharedBy: string[] = [];
+      try {
+        const parsed = JSON.parse(it.shared_by_json);
+        if (Array.isArray(parsed)) {
+          sharedBy = parsed.filter((x): x is string => typeof x === 'string');
+        }
+      } catch {
+        sharedBy = [];
+      }
+      return {
+        name: it.name,
+        amountCents: it.amount_cents,
+        sharedBy,
+      };
+    });
+
+    return {
+      id: e.id,
+      groupId: e.group_id,
+      description: e.description,
+      amountCents: e.amount_cents,
+      paidBy: e.paid_by,
+      paidByName,
+      payers,
+      splitType: e.split_mode === 'items' ? 'items' : e.split_type,
+      adjustmentCents: e.adjustment_cents ?? 0,
+      items,
+      category: e.category,
+      expenseDate: e.expense_date,
+      createdAt: e.created_at,
+      splits: (splitsByExpense.get(e.id) ?? []).map((s) => ({
+        userId: s.user_id,
+        userName: memberNameById.get(s.user_id) ?? 'Unknown',
+        shareCents: s.share_cents,
+      })),
+    };
+  });
 
   const enrichedSettlements = settlements.map((s) => ({
     id: s.id,
@@ -1181,11 +1408,13 @@ export default {
           `SELECT (
              (SELECT COUNT(*) FROM groups WHERE created_by = ?) +
              (SELECT COUNT(*) FROM expenses WHERE paid_by = ? OR created_by = ?) +
+             (SELECT COUNT(*) FROM expense_payers WHERE user_id = ?) +
              (SELECT COUNT(*) FROM expense_splits WHERE user_id = ?) +
              (SELECT COUNT(*) FROM settlements WHERE from_user_id = ? OR to_user_id = ? OR created_by = ?)
            ) AS total_refs`
         )
           .bind(
+            currentUser.id,
             currentUser.id,
             currentUser.id,
             currentUser.id,
@@ -1251,9 +1480,12 @@ export default {
               const s = e.splits.find((sp) => sp.userId === currentUser.id);
               return acc + (s?.shareCents ?? 0);
             }, 0);
-            const myPaidCents = (details?.expenses ?? [])
-              .filter((e) => e.paidBy === currentUser.id)
-              .reduce((acc, e) => acc + e.amountCents, 0);
+            const myPaidCents = (details?.expenses ?? []).reduce((acc, e) => {
+              const pSum = (e.payers ?? [])
+                .filter((p) => p.userId === currentUser.id)
+                .reduce((s, p) => s + p.paidCents, 0);
+              return acc + pSum;
+            }, 0);
 
             return {
               id: g.id,
@@ -1377,9 +1609,12 @@ export default {
             const s = e.splits.find((sp) => sp.userId === currentUser.id);
             return acc + (s?.shareCents ?? 0);
           }, 0);
-          const groupMyPaid = details.expenses
-            .filter((e) => e.paidBy === currentUser.id)
-            .reduce((acc, e) => acc + e.amountCents, 0);
+          const groupMyPaid = details.expenses.reduce((acc, e) => {
+            const pSum = (e.payers ?? [])
+              .filter((p) => p.userId === currentUser.id)
+              .reduce((s, p) => s + p.paidCents, 0);
+            return acc + pSum;
+          }, 0);
 
           totalMySpentCents += groupMyShare;
           totalMyPaidCents += groupMyPaid;
@@ -1439,19 +1674,18 @@ export default {
               const myShare = e.splits
                 .filter((s) => s.userId === currentUser.id)
                 .reduce((acc, s) => acc + s.shareCents, 0);
+              const myPaid = (e.payers ?? [])
+                .filter((p) => p.userId === currentUser.id)
+                .reduce((acc, p) => acc + p.paidCents, 0);
+              const myNetExp = myPaid - myShare;
               let impactType: 'lent' | 'borrowed' | 'not_involved' = 'not_involved';
               let impactCents = 0;
-              if (e.paidBy === currentUser.id) {
-                const lent = e.splits
-                  .filter((s) => s.userId !== currentUser.id)
-                  .reduce((acc, s) => acc + s.shareCents, 0);
-                if (lent > 0) {
-                  impactType = 'lent';
-                  impactCents = lent;
-                }
-              } else if (myShare > 0) {
+              if (myNetExp > 0) {
+                impactType = 'lent';
+                impactCents = myNetExp;
+              } else if (myNetExp < 0) {
                 impactType = 'borrowed';
-                impactCents = myShare;
+                impactCents = -myNetExp;
               }
 
               recentActivity.push({
@@ -1936,15 +2170,17 @@ export default {
         const statements: D1PreparedStatement[] = [
           env.DB.prepare(
             `INSERT INTO expenses
-             (id, group_id, description, amount_cents, paid_by, split_type, category, created_by, expense_date, created_at, client_mutation_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+             (id, group_id, description, amount_cents, paid_by, split_type, split_mode, adjustment_cents, category, created_by, expense_date, created_at, client_mutation_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           ).bind(
             expenseId,
             groupId,
             validated.description,
             validated.amountCents,
             validated.paidBy,
-            validated.splitType,
+            validated.storageSplitType,
+            validated.splitMode,
+            validated.adjustmentCents,
             validated.category,
             currentUser.id,
             validated.expenseDate,
@@ -1955,6 +2191,23 @@ export default {
             env.DB.prepare(
               'INSERT INTO expense_splits (id, expense_id, user_id, share_cents) VALUES (?, ?, ?, ?)'
             ).bind(crypto.randomUUID(), expenseId, s.userId, s.shareCents)
+          ),
+          ...validated.payers.map((p) =>
+            env.DB.prepare(
+              'INSERT INTO expense_payers (id, expense_id, user_id, paid_cents) VALUES (?, ?, ?, ?)'
+            ).bind(crypto.randomUUID(), expenseId, p.userId, p.paidCents)
+          ),
+          ...validated.items.map((it, idx) =>
+            env.DB.prepare(
+              'INSERT INTO expense_items (id, expense_id, name, amount_cents, shared_by_json, sort_order) VALUES (?, ?, ?, ?, ?, ?)'
+            ).bind(
+              crypto.randomUUID(),
+              expenseId,
+              it.name,
+              it.amountCents,
+              JSON.stringify(it.sharedBy),
+              idx
+            )
           ),
         ];
 
@@ -1978,7 +2231,7 @@ export default {
               validated.description,
               validated.amountCents,
               validated.paidBy,
-              validated.splitType,
+              validated.storageSplitType,
               validated.category,
               validated.recurring.frequency,
               validated.recurring.scheduleRule,
@@ -2012,7 +2265,7 @@ export default {
                 validated.description,
                 validated.amountCents,
                 validated.paidBy,
-                validated.splitType,
+                validated.storageSplitType,
                 validated.category,
                 JSON.stringify(validated.splits),
                 advancedDue,
@@ -2055,23 +2308,44 @@ export default {
         const statements: D1PreparedStatement[] = [
           env.DB.prepare(
             `UPDATE expenses
-             SET description = ?, amount_cents = ?, paid_by = ?, split_type = ?, category = ?, expense_date = ?
+             SET description = ?, amount_cents = ?, paid_by = ?, split_type = ?, split_mode = ?, adjustment_cents = ?, category = ?, expense_date = ?
              WHERE id = ? AND group_id = ?`
           ).bind(
             validated.description,
             validated.amountCents,
             validated.paidBy,
-            validated.splitType,
+            validated.storageSplitType,
+            validated.splitMode,
+            validated.adjustmentCents,
             validated.category,
             validated.expenseDate,
             expenseId,
             groupId
           ),
           env.DB.prepare('DELETE FROM expense_splits WHERE expense_id = ?').bind(expenseId),
+          env.DB.prepare('DELETE FROM expense_payers WHERE expense_id = ?').bind(expenseId),
+          env.DB.prepare('DELETE FROM expense_items WHERE expense_id = ?').bind(expenseId),
           ...validated.splits.map((s) =>
             env.DB.prepare(
               'INSERT INTO expense_splits (id, expense_id, user_id, share_cents) VALUES (?, ?, ?, ?)'
             ).bind(crypto.randomUUID(), expenseId, s.userId, s.shareCents)
+          ),
+          ...validated.payers.map((p) =>
+            env.DB.prepare(
+              'INSERT INTO expense_payers (id, expense_id, user_id, paid_cents) VALUES (?, ?, ?, ?)'
+            ).bind(crypto.randomUUID(), expenseId, p.userId, p.paidCents)
+          ),
+          ...validated.items.map((it, idx) =>
+            env.DB.prepare(
+              'INSERT INTO expense_items (id, expense_id, name, amount_cents, shared_by_json, sort_order) VALUES (?, ?, ?, ?, ?, ?)'
+            ).bind(
+              crypto.randomUUID(),
+              expenseId,
+              it.name,
+              it.amountCents,
+              JSON.stringify(it.sharedBy),
+              idx
+            )
           ),
         ];
 
@@ -2091,6 +2365,8 @@ export default {
 
         await env.DB.batch([
           env.DB.prepare('DELETE FROM expense_splits WHERE expense_id = ?').bind(expenseId),
+          env.DB.prepare('DELETE FROM expense_payers WHERE expense_id = ?').bind(expenseId),
+          env.DB.prepare('DELETE FROM expense_items WHERE expense_id = ?').bind(expenseId),
           env.DB.prepare('DELETE FROM expenses WHERE id = ? AND group_id = ?').bind(
             expenseId,
             groupId
