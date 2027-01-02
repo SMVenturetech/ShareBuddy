@@ -409,17 +409,17 @@ void main() {
         memberCount: 2,
         myNetCents: 100000,
       ),
-      members: const [
+      members: [
         AppUser(id: 'u1', name: 'Sanoj', email: 's@example.com'),
         AppUser(id: 'u2', name: 'Ranjit', email: 'r@example.com'),
       ],
       expenses: [exp],
-      settlements: const [],
-      balances: const [
+      settlements: [],
+      balances: [
         MemberBalance(userId: 'u1', name: 'Sanoj', email: 's@example.com', netCents: 100000),
         MemberBalance(userId: 'u2', name: 'Ranjit', email: 'r@example.com', netCents: -100000),
       ],
-      simplifiedDebts: const [],
+      simplifiedDebts: [],
     );
     final csv = buildGroupCsv(detail);
     expect(csv, contains('2027-01-02,Team Dinner,Food,3000.00,INR,1000.00,-1000.00'));
